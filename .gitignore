@@ -1,0 +1,25 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Environment variables and secrets
+.env
+.env.*
+
+# Jupyter
+.ipynb_checkpoints/
+
+# YOLO training outputs
+runs/
+wandb/
+
+# Dataset
+dataset/
+
+# Temporary files
+*.log
+*.tmp
+.DS_Store
