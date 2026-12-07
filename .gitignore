@@ -2,9 +2,25 @@
 .venv/
 venv/
 __pycache__/
-*.pyc
+*.py[cod]
+*.egg-info/
+
+# Environment variables and secrets
+.env
+.env.*
+
+# Jupyter
+.ipynb_checkpoints/
+
+# YOLO training outputs
+runs/
+wandb/
+
+# Dataset
+dataset/
 
 # Temporary / editor files
+*.log
 *.tmp
 *.swp
 .DS_Store
