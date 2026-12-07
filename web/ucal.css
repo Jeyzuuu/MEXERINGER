@@ -1,0 +1,142 @@
+/* ucal.css — ultrasonic ruler calibration window (see ucal.js) */
+
+.distance-pill.ucal-open { cursor: pointer; }
+.distance-pill.ucal-open:hover { border-color: var(--accent); }
+
+.ucal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: rgba(0, 0, 0, .72);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+}
+
+.ucal-card {
+  width: min(560px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-size: 13px;
+}
+
+.ucal-head { display: flex; justify-content: space-between; align-items: center; }
+.ucal-head .eyebrow { display: block; color: var(--accent); font-size: 10px; font-weight: 900; letter-spacing: .14em; }
+.ucal-head strong { font-size: 15px; letter-spacing: .1em; }
+
+.ucal-live { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.ucal-live > div {
+  background: var(--panel2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px;
+  text-align: center;
+}
+.ucal-live small { display: block; color: var(--muted); font-size: 9px; font-weight: 900; letter-spacing: .14em; }
+.ucal-live b { font-size: 20px; }
+.ucal-live span { color: var(--muted); font-size: 11px; margin-left: 2px; }
+.ucal-status { font-size: 12px !important; }
+.ucal-status[data-state="READY_TO_PICKUP"] { color: var(--green); }
+.ucal-status[data-state="TOO_CLOSE"] { color: var(--accent-bright); }
+
+.ucal-steps { margin: 0; padding-left: 18px; color: var(--muted); line-height: 1.5; }
+.ucal-steps b { color: var(--text); }
+
+.ucal-record { display: flex; gap: 8px; align-items: flex-end; }
+.ucal-record label {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: .12em;
+}
+.ucal-record input {
+  height: 44px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--panel2);
+  color: var(--text);
+  padding: 0 10px;
+  font-size: 18px;
+}
+.ucal-record .workflow-start { margin: 0; min-height: 44px; flex: 1.2; font-size: 12px; }
+
+.ucal-suggest { display: flex; flex-wrap: wrap; gap: 6px; }
+.ucal-chip {
+  border: 1px solid var(--line);
+  background: var(--panel2);
+  border-radius: 999px;
+  padding: 5px 11px;
+  font-size: 11px;
+}
+.ucal-chip.done { border-color: var(--green); color: var(--green); }
+
+.ucal-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.ucal-table th {
+  text-align: left;
+  color: var(--muted);
+  font-size: 9px;
+  letter-spacing: .12em;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--line);
+}
+.ucal-table td { padding: 6px; border-bottom: 1px solid #1f1f27; }
+.ucal-table tr.ucal-bad td { color: var(--accent-bright); }
+.ucal-empty { color: var(--muted); text-align: center; }
+.ucal-del { border: 0; background: transparent; color: var(--muted); font-size: 13px; }
+
+.ucal-note { margin: 0; color: var(--muted); line-height: 1.45; min-height: 1em; }
+
+.ucal-actions { display: flex; gap: 8px; align-items: stretch; flex-wrap: wrap; }
+.ucal-actions .mini-button { min-height: 40px; }
+.ucal-actions .workflow-start { margin: 0; flex: 1; min-height: 40px; font-size: 12px; }
+
+.ucal-current { margin: 0; color: var(--muted); font-size: 11px; }
+
+.ucal-gate {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--panel2);
+}
+.ucal-gate-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.ucal-gate-head strong { font-size: 11px; letter-spacing: .12em; }
+.ucal-gate-head small { color: var(--green); font-size: 11px; }
+.ucal-gate-help { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.45; }
+.ucal-gate-help b { color: var(--text); }
+.ucal-gate-row { display: flex; gap: 8px; align-items: flex-end; }
+.ucal-gate-row label {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: .12em;
+}
+.ucal-gate-row input {
+  height: 40px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  padding: 0 10px;
+  font-size: 16px;
+}
+.ucal-gate-row .mini-button { min-height: 40px; }
+.ucal-gate-row .workflow-start { margin: 0; flex: 1; min-height: 40px; font-size: 11px; }

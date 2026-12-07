@@ -1,0 +1,52 @@
+{
+    "orange": {
+        "h_min": 4,
+        "h_max": 22,
+        "s_min": 135,
+        "s_max": 255,
+        "v_min": 90,
+        "v_max": 255
+    },
+    "white": {
+        "h_min": 0,
+        "h_max": 179,
+        "s_min": 0,
+        "s_max": 55,
+        "v_min": 195,
+        "v_max": 255
+    },
+    "dropoff": {
+        "h_min": 68,
+        "h_max": 106,
+        "s_min": 28,
+        "s_max": 255,
+        "v_min": 85,
+        "v_max": 245
+    },
+    "pickup": {
+        "h_min": 0,
+        "h_max": 179,
+        "s_min": 0,
+        "s_max": 95,
+        "v_min": 5,
+        "v_max": 108
+    },
+    "start_zone": {
+        "h_min": 108,
+        "h_max": 165,
+        "s_min": 30,
+        "s_max": 255,
+        "v_min": 45,
+        "v_max": 240
+    },
+    "min_area": 350,
+    "max_area": 22000,
+    "min_circularity": 0.65,
+    "min_solidity": 0.82,
+    "roi_top": 0.2,
+    "roi_bottom": 0.0,
+    "blur": 5,
+    "view": "annotated",
+    "aruco_id": 0,
+    "camera_rotation": 0
+}

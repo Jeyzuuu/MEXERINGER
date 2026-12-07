@@ -1,0 +1,597 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#10151d">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="MEXERINGHOY">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="apple-touch-icon" href="/icon-192.png">
+  <title>MEXERINGHOY | Hand Controller</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/responsive.css">
+  <link rel="stylesheet" href="/simple.css">
+  <link rel="stylesheet" href="/ucal.css">
+  <style>
+    /* Make the 3D visualizer fill all available vertical space in Semi-Auto & Auto modes */
+    #manualArmPanel.readonly-3d {
+      flex: 1 1 auto !important;
+      min-height: 240px !important;
+      height: auto !important;
+      margin-bottom: 8px;
+      display: flex !important;
+      flex-direction: column;
+    }
+    #manualArmPanel.readonly-3d .av3 {
+      flex: 1 1 auto !important;
+      height: 100% !important;
+      min-height: 0 !important;
+      margin-top: 0 !important;
+    }
+    #manualArmPanel.readonly-3d .av3-3d-wrap,
+    #manualArmPanel.readonly-3d .av3-view {
+      flex: 1 1 auto !important;
+      height: 100% !important;
+      min-height: 220px !important;
+    }
+
+    /* Keep Semi & Auto panels compact at the bottom so they don't create dead space */
+    #semiPanel:not([hidden]),
+    #autoPanel:not([hidden]) {
+      display: flex !important;
+      flex-direction: column;
+      flex: 0 0 auto !important;
+      gap: 6px;
+    }
+    #semiPanel .workflow-head p,
+    #autoPanel .workflow-head p {
+      display: none;
+    }
+    #semiStart,
+    #autoStart {
+      margin-top: 2px;
+      flex: 0 0 auto;
+    }
+
+    @media (max-width: 900px) and (orientation: landscape) {
+      #manualArmPanel.readonly-3d {
+        min-height: 145px !important;
+      }
+      #manualArmPanel.readonly-3d .av3-3d-wrap,
+      #manualArmPanel.readonly-3d .av3-view {
+        min-height: 140px !important;
+      }
+    }
+
+    /* Single-step process display with smooth fade/slide transition */
+    #semiPanel .workflow-list,
+    #autoPanel .workflow-list {
+      display: grid !important;
+      grid-template-columns: 1fr;
+      min-height: 62px;
+      overflow: hidden;
+    }
+    #semiPanel .workflow-step,
+    #autoPanel .workflow-step {
+      grid-area: 1 / 1;
+      opacity: 0;
+      transform: translateY(10px) scale(0.98);
+      pointer-events: none;
+      visibility: hidden;
+      transition:
+        opacity 0.32s cubic-bezier(0.22, 1, 0.36, 1),
+        transform 0.32s cubic-bezier(0.22, 1, 0.36, 1),
+        visibility 0s linear 0.32s;
+    }
+    #semiPanel .workflow-step.active,
+    #autoPanel .workflow-step.active {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+      pointer-events: auto;
+      visibility: visible;
+      transition:
+        opacity 0.32s cubic-bezier(0.22, 1, 0.36, 1),
+        transform 0.32s cubic-bezier(0.22, 1, 0.36, 1),
+        visibility 0s linear 0s;
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">M</span>
+      <div>
+        <strong>MEXERINGER</strong>
+        <small>Multi-mode Embedded eXtensible Engineering Robot with Intelligent Navigation, Grasping &amp; Execution on Raspberry Pi</small>
+      </div>
+    </div>
+    <div class="connection-strip">
+      <span class="status-dot" id="controllerDot"></span>
+      <span class="connection-label" id="controllerStat">Offline</span>
+      <span class="pi-temp" id="piTemp" data-state="unknown" title="Raspberry Pi CPU temperature">PI --.-°C</span>
+      <select id="portSelect" aria-label="Arduino port"><option value="/dev/ttyUSB0">/dev/ttyUSB0</option></select>
+      <button class="mini-button" id="refreshPorts" title="Refresh ports">↻</button>
+      <button class="connect-button" id="connectButton">CONNECT</button>
+      <button class="mini-button" id="toggleCalibrationBtn" title="Show or hide calibration tools">HIDE CALIBRATION</button>
+      <button class="mini-button shutdown-button" id="shutdownButton" title="Safely shut down Raspberry Pi">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 2v10"></path>
+          <path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path>
+        </svg>
+        <span>SHUTDOWN</span>
+      </button>
+    </div>
+    <button class="stop-button" id="stopButton"><span class="stop-icon">■</span><span>STOP</span></button>
+  </header>
+
+  <main class="controller-grid">
+    <section class="control-bay drive-bay" aria-label="Drive controls">
+      <div class="drive-readout" id="driveReadout">
+        <span>LEFT <b id="leftMotorValue">0</b></span>
+        <div class="speedometer-pill" title="LM393 Optical Speed Sensor">
+          <div class="spd-main"><b id="speedMpsValue">0.0</b><span>cm/s</span></div>
+          <div class="spd-sub"><span id="speedRpmValue">0</span> RPM</div>
+        </div>
+        <div class="distance-pill" id="distancePill" data-state="offline" title="HC-SR04 ultrasonic distance - tap to calibrate">
+          <div class="dist-main"><b id="distanceCmValue">--.-</b><span>cm</span></div>
+          <div class="dist-status" id="pickupStatusText">OFFLINE</div>
+        </div>
+        <span>RIGHT <b id="rightMotorValue">0</b></span>
+      </div>
+
+      <div class="autonomous-drive-state" id="autonomousDriveState" hidden>
+        <span class="autonomous-icon">⌁</span>
+        <strong>AUTONOMOUS DRIVE</strong>
+        <p>The robot will control its own movement in Automatic mode.</p>
+        <small>STOP remains available at all times.</small>
+      </div>
+
+      <div class="joystick-wrap" id="joystickWrap">
+        <div class="joystick-ring" id="drivePad" role="application" aria-label="Touch and drag to drive">
+          <span class="axis-label axis-forward">FWD</span>
+          <span class="axis-label axis-back">REV</span>
+          <span class="axis-label axis-left">◀</span>
+          <span class="axis-label axis-right">▶</span>
+          <div class="joystick-thumb" id="driveThumb"><span></span></div>
+        </div>
+      </div>
+
+      <div class="drive-footer" id="driveFooter">
+        <label class="speed-control">
+          DRIVE POWER
+          <input id="speedRange" type="range" min="60" max="255" value="170">
+          <b id="speedValue">67%</b>
+        </label>
+      </div>
+    </section>
+
+    <section class="center-bay" aria-label="Camera and robot status">
+      <div class="camera-card">
+        <div class="camera-heading">
+          <div>
+            <span class="eyebrow">VISION</span>
+            <strong>CAMERA VIEW</strong>
+          </div>
+          <span class="live-state" id="cameraState"><i></i> STANDBY</span>
+        </div>
+
+        <div class="camera-frame">
+          <img id="cameraFeed" alt="Live robot camera feed">
+          <div id="cameraPlaceholder" class="camera-placeholder">
+            <span class="camera-symbol">⌖</span>
+            <b>NO VIDEO</b>
+            <small>Start camera to view</small>
+          </div>
+        </div>
+
+        <div class="camera-actions">
+          <label>
+            CAM
+            <select id="cameraIndex">
+              <option value="url">PHONE URL</option>
+              <option value="0">0</option>
+              <option value="1">1</option>
+              <option value="2">2</option>
+            </select>
+          </label>
+          <input
+            type="text"
+            id="cameraUrl"
+            placeholder="http://192.168.43.1:8080/video"
+            aria-label="Phone camera stream URL"
+            style="flex: 1 1 0; min-width: 90px; width: 0; padding: 6px 8px; border-radius: 6px; border: 1px solid #2b3545; background: #10151d; color: #fff; font-size: 12px;"
+          >
+          <button class="mini-button" id="rotateCameraBtn" title="Rotate camera 90°">ROTATE (0°)</button>
+          <button class="mini-button" id="startCamera">START</button>
+          <button class="mini-button" id="stopCamera" disabled>STOP</button>
+        </div>
+      </div>
+
+      <!-- VISION CALIBRATION PANEL -->
+      <div class="vision-calibration-card" id="visionCalibrationCard">
+        <div class="vision-calibration-heading">
+          <div>
+            <span class="eyebrow">VISION TOOLS</span>
+            <strong>DETECTION CALIBRATION</strong>
+          </div>
+          <span class="calibration-state" id="visionState">STANDBY</span>
+        </div>
+
+        <div class="calibration-preview">
+          <img id="calibrationFeed" alt="Ball detection calibration preview">
+          <div id="calibrationPlaceholder">START CAMERA TO BEGIN</div>
+        </div>
+
+        <div class="calibration-toolbar">
+          <label>
+            VIEW
+            <select id="visionView">
+              <option value="annotated">DETECTIONS</option>
+              <option value="orange">ORANGE MASK</option>
+              <option value="white">WHITE MASK</option>
+              <option value="masks">COMBINED MASKS</option>
+            </select>
+          </label>
+          <button class="mini-button" id="visionEnable">CALIBRATE</button>
+        </div>
+
+        <div class="vision-counts">
+          <span>ORANGE <b id="orangeCount">0</b></span>
+          <span>WHITE <b id="whiteCount">0</b></span>
+          <span>TOTAL <b id="totalCount">0</b></span>
+        </div>
+
+        <div class="vision-color-tabs">
+          <button type="button" class="vision-tab active" data-color="orange">ORANGE</button>
+          <button type="button" class="vision-tab" data-color="white">WHITE</button>
+        </div>
+
+        <div class="vision-sliders">
+          <label>
+            HUE MIN <output id="hMinValue">4</output>
+            <input type="range" id="hMin" min="0" max="179" value="4">
+          </label>
+          <label>
+            HUE MAX <output id="hMaxValue">24</output>
+            <input type="range" id="hMax" min="0" max="179" value="24">
+          </label>
+          <label>
+            SATURATION MIN <output id="sMinValue">125</output>
+            <input type="range" id="sMin" min="0" max="255" value="125">
+          </label>
+          <label>
+            SATURATION MAX <output id="sMaxValue">255</output>
+            <input type="range" id="sMax" min="0" max="255" value="255">
+          </label>
+          <label>
+            VALUE MIN <output id="vMinValue">75</output>
+            <input type="range" id="vMin" min="0" max="255" value="75">
+          </label>
+          <label>
+            VALUE MAX <output id="vMaxValue">255</output>
+            <input type="range" id="vMax" min="0" max="255" value="255">
+          </label>
+        </div>
+
+        <div class="vision-common-controls">
+          <label>
+            MIN AREA <output id="minAreaValue">220</output>
+            <input type="range" id="minArea" min="20" max="3000" step="10" value="220">
+          </label>
+          <label>
+            SHAPE FILTER <output id="circularityValue">0.58</output>
+            <input type="range" id="minCircularity" min="0.10" max="0.95" step="0.05" value="0.58">
+          </label>
+          <label>
+            TOP ROI CUTOFF <output id="roiTopValue">20%</output>
+            <input type="range" id="roiTop" min="0" max="70" step="5" value="20">
+          </label>
+          <label>
+            BLUR <output id="blurValue">5</output>
+            <input type="range" id="blur" min="1" max="15" step="2" value="5">
+          </label>
+        </div>
+
+        <div class="calibration-actions">
+          <button class="mini-button" id="saveVision">SAVE</button>
+          <button class="mini-button" id="loadVision">LOAD</button>
+          <button class="mini-button" id="resetVision">RESET</button>
+        </div>
+
+        <p class="calibration-help">
+          Tune using the actual balls and background. Final settings must be tested under the arena lighting.
+        </p>
+      </div>
+
+      <div class="mode-card">
+        <div class="mode-heading">
+          <span class="eyebrow">CONTROL MODE</span>
+          <span id="modeState">MANUAL CONTROL</span>
+        </div>
+
+        <div class="mode-switch" role="group" aria-label="Control mode">
+          <button class="mode-option active" data-mode="manual">MANUAL</button>
+          <button class="mode-option" data-mode="semi">SEMI</button>
+          <button class="mode-option" data-mode="auto">AUTO</button>
+        </div>
+
+        <div class="sort-heading">
+          <span class="eyebrow">SORT ORDER</span>
+          <span id="planState">2 ORANGE · 2 WHITE</span>
+        </div>
+
+        <div class="sort-slots" id="sortSlots">
+          <button class="sort-slot orange" data-slot="0">O1</button>
+          <button class="sort-slot white" data-slot="1">W1</button>
+          <button class="sort-slot orange" data-slot="2">O2</button>
+          <button class="sort-slot white" data-slot="3">W2</button>
+        </div>
+
+        <div class="sort-presets">
+          <button data-preset="alternating" class="preset active">O-W-O-W</button>
+          <button data-preset="grouped" class="preset">O-O-W-W</button>
+          <button data-preset="custom" class="preset">CUSTOM</button>
+        </div>
+
+        <p class="mode-note" id="modeNote">Manual drive and four-axis arm control are active.</p>
+      </div>
+    </section>
+
+    <section class="control-bay arm-bay" id="rightBay" aria-label="Right control panel">
+      <div class="bay-heading">
+        <div>
+          <span class="eyebrow" id="rightEyebrow">MANUAL OPERATION</span>
+          <h2 id="rightTitle">ROBOTIC ARM</h2>
+        </div>
+        <button class="home-button" id="homeButton">⌂ HOME</button>
+      </div>
+
+      <!-- MANUAL MODE (also serves as read-only 3D arm view in Semi/Auto modes) -->
+      <div id="manualArmPanel" class="right-mode-panel">
+        <div class="arm-grid">
+          <article class="axis-control">
+            <div class="axis-top">
+              <span class="axis-number">01</span>
+              <strong>BASE ROTATION</strong>
+              <output id="angle1">90°</output>
+            </div>
+            <div class="jog-pair">
+              <button class="jog-button" data-axis="1" data-dir="-1">−</button>
+              <div class="jog-center">
+                <span>0°–180°</span>
+                <small>BASE</small>
+              </div>
+              <button class="jog-button" data-axis="1" data-dir="1">+</button>
+            </div>
+          </article>
+
+          <article class="axis-control">
+            <div class="axis-top">
+              <span class="axis-number">02</span>
+              <strong>SHOULDER</strong>
+              <output id="angle2">90°</output>
+            </div>
+            <div class="jog-pair">
+              <button class="jog-button" data-axis="2" data-dir="-1">−</button>
+              <div class="jog-center">
+                <span>45°–135°*</span>
+                <small>SHOULDER</small>
+              </div>
+              <button class="jog-button" data-axis="2" data-dir="1">+</button>
+            </div>
+          </article>
+
+          <article class="axis-control">
+            <div class="axis-top">
+              <span class="axis-number">03</span>
+              <strong>ARM / ELBOW</strong>
+              <output id="angle3">90°</output>
+            </div>
+            <div class="jog-pair">
+              <button class="jog-button" data-axis="3" data-dir="-1">−</button>
+              <div class="jog-center">
+                <span>45°–135°*</span>
+                <small>ELBOW</small>
+              </div>
+              <button class="jog-button" data-axis="3" data-dir="1">+</button>
+            </div>
+          </article>
+
+          <article class="axis-control">
+            <div class="axis-top">
+              <span class="axis-number">04</span>
+              <strong>GRIPPER</strong>
+              <output id="angle4">90°</output>
+            </div>
+            <div class="jog-pair">
+              <button class="jog-button" data-axis="4" data-dir="-1">−</button>
+              <div class="jog-center">
+                <span>45°–135°*</span>
+                <small>GRIPPER</small>
+              </div>
+              <button class="jog-button" data-axis="4" data-dir="1">+</button>
+            </div>
+          </article>
+        </div>
+
+        <div class="arm-footer">
+          <span>*TEMPORARY LIMITS — CALIBRATE</span>
+          <div class="step-picker">
+            <span>STEP</span>
+            <button data-step="10" class="selected">10°</button>
+            <button data-step="20">20°</button>
+            <button data-step="30">30°</button>
+          </div>
+        </div>
+        <div class="pose-calibrator" style="margin-top: 10px; padding: 10px; border-radius: 10px; background: #10151d; border: 1px solid #263142; display: grid; gap: 8px;">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+            <span class="eyebrow" style="margin: 0;">PICKUP HEIGHT</span>
+            <div style="display: flex; gap: 4px;">
+              <button type="button" class="mini-button pose-profile-btn" data-profile="ground">GROUND</button>
+              <button type="button" class="mini-button pose-profile-btn" data-profile="rack">RACK</button>
+            </div>
+          </div>
+
+          <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+            <select id="poseSelect" aria-label="Select pose to calibrate" style="flex: 1; min-width: 140px; padding: 6px 8px; border-radius: 6px; border: 1px solid #2b3545; background: #161d28; color: #fff; font-size: 12px;">
+              <option value="home">HOME (Rest)</option>
+              <option value="hover">HOVER (Above Ball - Profile)</option>
+              <option value="grasp_open">GRASP OPEN (At Ball - Profile)</option>
+              <option value="grasp_close">GRASP CLOSE (Clamp Ball)</option>
+              <option value="lift">LIFT (Carry Height)</option>
+              <option value="place_approach">PLACE APPROACH (Above Rack)</option>
+              <option value="place_drop">PLACE DROP (Release Ball)</option>
+            </select>
+            <button type="button" class="mini-button" id="testPoseBtn">GO TO POSE</button>
+            <button type="button" class="mini-button" id="savePoseBtn" style="background: #1f6feb; color: #fff;">SAVE POSE</button>
+          </div>
+          <small id="poseSavedReadout" style="color: #8b9bb4; font-size: 11px;">Saved: [90, 45, 0, 90]</small>
+        </div>
+      </div>
+
+      <!-- SEMI-AUTOMATIC MODE -->
+      <div id="semiPanel" class="right-mode-panel" hidden>
+        <div class="workflow-head">
+          <span class="workflow-pill semi-pill">OPERATOR SUPERVISED</span>
+          <p>
+            Drive to the target ball, pick it up, drive to the rack, and place it.
+          </p>
+        </div>
+
+        <div class="semi-distance-banner" id="semiDistanceBanner" data-state="offline">
+          <span>ULTRASONIC GATE (3.7 CM)</span>
+          <strong><span id="semiDistanceCm">--.- cm</span> · <span id="semiDistanceLabel">OFFLINE</span></strong>
+        </div>
+
+        <div class="semi-distance-banner" id="semiVisionBanner" data-state="offline" style="margin-top: 8px;">
+          <span>VISION TARGET CHECK</span>
+          <strong id="semiVisionLabel">WAITING FOR CAMERA</strong>
+        </div>
+
+        <div class="workflow-list" id="semiPoseSteps">
+          <div class="workflow-step active" data-pose-step="idle">
+            <b>1</b>
+            <div><strong>DRIVE TO BALL</strong><small>Align target ball in camera view and brake at 3.7 cm.</small></div>
+            <span>YOU</span>
+          </div>
+          <div class="workflow-step" data-pose-step="hover">
+            <b>2</b>
+            <div><strong>POSE: HOVER</strong><small>Arm lowers above the target ball.</small></div>
+            <span>ARM</span>
+          </div>
+          <div class="workflow-step" data-pose-step="grasp_open">
+            <b>3</b>
+            <div><strong>POSE: GRASP OPEN</strong><small>Gripper opens and descends around the ball.</small></div>
+            <span>ARM</span>
+          </div>
+          <div class="workflow-step" data-pose-step="grasp_close">
+            <b>4</b>
+            <div><strong>POSE: GRASP CLOSE</strong><small>Gripper closes to secure the ball.</small></div>
+            <span>ARM</span>
+          </div>
+          <div class="workflow-step" data-pose-step="lift">
+            <b>5</b>
+            <div><strong>POSE: LIFT &amp; HOLD</strong><small>Arm lifts ball and holds while you drive to the rack.</small></div>
+            <span>ARM / YOU</span>
+          </div>
+          <div class="workflow-step" data-pose-step="place">
+            <b>6</b>
+            <div><strong>POSE: PLACE &amp; HOME</strong><small>Arm places ball into rack and returns Home.</small></div>
+            <span>ARM</span>
+          </div>
+        </div>
+
+        <div class="workflow-status" id="semiStatus">
+          Next: Ball #1 (ORANGE). Drive to the ORANGE ball first, then tap Pick Up Ball.
+        </div>
+        <button class="workflow-start" id="semiStart">PICK UP ORANGE BALL (#1)</button>
+      </div>
+
+      <!-- AUTOMATIC MODE -->
+      <div id="autoPanel" class="right-mode-panel" hidden>
+        <div class="workflow-head">
+          <span class="workflow-pill auto-pill">FULLY AUTONOMOUS</span>
+          <p>
+            The robot is intended to complete the four-ball sorting
+            sequence without manual drive or arm input.
+          </p>
+        </div>
+
+        <div class="auto-progress">
+          <div>
+            <span>CURRENT PROCESS</span>
+            <strong id="autoProgressLabel">NOT STARTED</strong>
+          </div>
+          <div class="progress-track"><i id="autoProgressBar"></i></div>
+        </div>
+
+        <div class="workflow-list" id="autoPoseSteps">
+          <div class="workflow-step active" data-auto-step="init">
+            <b>1</b>
+            <div><strong>SYSTEM INITIALIZATION</strong><small>Check Arduino and find the robot&#39;s ArUco marker.</small></div>
+            <span>CHECK</span>
+          </div>
+          <div class="workflow-step" data-auto-step="detect">
+            <b>2</b>
+            <div><strong>FIND PICKUP ZONE</strong><small>Point the camera at the pickup zone.</small></div>
+            <span>VISION</span>
+          </div>
+          <div class="workflow-step" data-auto-step="classify">
+            <b>3</b>
+            <div><strong>COLOR CLASSIFICATION</strong><small>Identify the orange and white balls in the zone.</small></div>
+            <span>CLASSIFY</span>
+          </div>
+          <div class="workflow-step" data-auto-step="plan">
+            <b>4</b>
+            <div><strong>SORTING PLAN</strong><small>Assign balls to the configured destinations.</small></div>
+            <span>PLAN</span>
+          </div>
+          <div class="workflow-step" data-auto-step="execute">
+            <b>5</b>
+            <div><strong>PICK &amp; PLACE</strong><small>Collect the needed ball, then find the drop-off zone and place it. Repeats per ball.</small></div>
+            <span>EXECUTE</span>
+          </div>
+          <div class="workflow-step" data-auto-step="verify">
+            <b>6</b>
+            <div><strong>PLACEMENT VERIFICATION</strong><small>Check that the four balls are correctly sorted.</small></div>
+            <span>VERIFY</span>
+          </div>
+          <div class="workflow-step" data-auto-step="finish">
+            <b>7</b>
+            <div><strong>MISSION COMPLETE</strong><small>Report the final sorting result.</small></div>
+            <span>FINISH</span>
+          </div>
+        </div>
+
+        <div class="workflow-status" id="autoStatus">
+          Calibrate the grip point once, then start. Status and pauses are shown here.
+        </div>
+        <button class="workflow-start" id="autoCalibrate" type="button"
+                title="Open the gripper, put an orange ball between the jaws, keep robot and ball in camera view, then tap."
+                style="background:#2b3a4a;margin-bottom:8px">
+          CALIBRATE GRIP POINT
+        </button>
+        <button class="workflow-start" id="autoStart">
+          START AUTOMATIC SORT
+        </button>
+      </div>
+    </section>
+  </main>
+
+  <div class="landscape-hint">
+    <span>↻</span>
+    <b>Rotate your device to landscape</b>
+    <small>This controller is arranged for two-thumb operation.</small>
+  </div>
+
+  <div class="toast" id="toast" role="status"></div>
+  <script src="/app.js"></script>
+  <script src="/arm-visual.js"></script>
+  <script src="/layout.js"></script>
+  <script src="/simple.js"></script>
+  <script src="/ucal.js"></script>
+</body>
+</html>

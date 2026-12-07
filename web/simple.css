@@ -1,0 +1,415 @@
+/* simple.css — layout for the SIMPLE VIEW toggle (see simple.js) */
+
+/* Top bar in simple view: keep only the toggle, full screen (and STOP) */
+body.simple-ui .connection-strip > :not(#simpleToggle):not(#fsButton):not(#simpleModes) {
+  display: none !important;
+}
+
+body.simple-ui {
+  display: flex;
+  flex-direction: column;
+}
+
+body.simple-ui .tabbar,
+body.simple-ui .kbd-hint {
+  display: none !important;
+}
+
+#simpleToggle.active {
+  background: var(--accent);
+  border-color: var(--accent-bright);
+  color: #fff;
+}
+
+.simple-view {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(96px, 1fr) minmax(0, 3.2fr) minmax(96px, 1fr);
+  grid-template-areas: "left center right";
+  gap: 12px;
+  padding: 12px max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+}
+
+.simple-left { grid-area: left; }
+.simple-right { grid-area: right; }
+.simple-center { grid-area: center; }
+
+.simple-pad {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 14px;
+  min-height: 0;
+}
+
+/* Turn buttons side by side (◀ ▶), drive buttons stacked (▲ ▼) */
+.simple-right {
+  flex-direction: row;
+  align-items: center;
+}
+
+.simple-btn {
+  flex: 1 1 0;
+  min-height: 84px;
+  max-height: 220px;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel2);
+  color: var(--text);
+  font-size: 38px;
+  line-height: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  touch-action: none;          /* no scrolling / zooming while holding */
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.simple-right .simple-btn {
+  height: 100%;
+  max-height: 220px;
+}
+
+.simple-btn small {
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: .14em;
+  color: var(--muted);
+}
+
+.simple-btn.held {
+  background: var(--accent);
+  border-color: var(--accent-bright);
+  box-shadow: 0 4px 18px rgba(230, 25, 46, 0.45);
+}
+
+.simple-btn.held small {
+  color: #fff;
+}
+
+.simple-center {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  min-width: 0;
+}
+
+.simple-cam {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 8px;
+}
+
+/* Override the dashboard's fixed camera sizes: fill the whole middle box */
+.simple-cam .camera-frame {
+  flex: 1 1 auto !important;
+  margin: 0 !important;
+  min-height: 0 !important;
+  height: auto !important;
+  max-height: none !important;
+  aspect-ratio: auto !important;
+}
+
+.simple-pick .workflow-start {
+  width: 100%;
+  min-height: 58px;
+  margin: 0;
+  font-size: 15px;
+}
+
+/* Phones held upright: camera + PICK UP on top, the two button groups below */
+@media (orientation: portrait) {
+  .simple-view {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "center center"
+      "left right";
+  }
+  .simple-btn { min-height: 76px; max-height: 110px; font-size: 32px; }
+  /* turn buttons as tall as the forward + backward stack beside them */
+  .simple-right { align-items: stretch; }
+  .simple-right .simple-btn { height: auto; max-height: none; }
+}
+
+/* Phones sideways: tighter spacing */
+@media (orientation: landscape) and (max-height: 520px) {
+  .simple-view { gap: 8px; padding-top: 6px; padding-bottom: max(6px, env(safe-area-inset-bottom)); }
+  .simple-pad { gap: 8px; }
+  .simple-btn { min-height: 60px; font-size: 28px; gap: 4px; }
+  .simple-btn small { font-size: 9px; }
+  .simple-pick .workflow-start { min-height: 44px; font-size: 13px; }
+}
+
+/* Pop-up messages: show them near the top so they never cover PICK UP */
+body.simple-ui .toast {
+  top: calc(env(safe-area-inset-top) + 120px) !important;
+  bottom: auto !important;
+}
+
+/* READY FOR PICKUP sign over the bottom of the camera (simple view only) */
+.simple-cam { position: relative; }
+.simple-ready {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 18px;
+  border-radius: 999px;
+  background: var(--green);
+  color: #04140b;
+  font-weight: 950;
+  font-size: 16px;
+  letter-spacing: .1em;
+  white-space: nowrap;
+  box-shadow: 0 6px 24px rgba(46, 229, 143, .45);
+  pointer-events: none;
+}
+.simple-ready small { font-size: 12px; font-weight: 800; letter-spacing: .04em; opacity: .8; }
+.simple-ready-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #04140b;
+  animation: simple-ready-pulse 1s ease-in-out infinite;
+}
+@keyframes simple-ready-pulse { 50% { opacity: .25; } }
+@media (orientation: landscape) and (max-height: 520px) {
+  .simple-ready { font-size: 12px; padding: 7px 12px; bottom: 10px; }
+}
+
+/* ---------- Landscape alignment ----------
+   All three columns use the full height: FORWARD/BACKWARD fill the left
+   column, LEFT/RIGHT fill the right column, and the camera + PICK UP fill
+   the middle, so tops and bottoms line up across the screen. */
+@media (orientation: landscape) {
+  .simple-view { align-items: stretch; }
+  .simple-pad { justify-content: stretch; }
+  .simple-left .simple-btn { max-height: none; min-height: 0; }
+  .simple-right { align-items: stretch; }
+  .simple-right .simple-btn { height: auto; max-height: none; min-height: 0; }
+}
+
+/* Phones sideways: one-row top bar so the controls get the height */
+@media (orientation: landscape) and (max-height: 520px) {
+  body.simple-ui .topbar {
+    grid-template-columns: minmax(0, 1fr) auto auto !important;
+    grid-template-areas: "brand conn stop" !important;
+    align-items: center;
+  }
+  body.simple-ui .brand small { display: none !important; }
+  body.simple-ui .connection-strip {
+    width: auto;
+    justify-content: flex-end;
+    overflow: visible;
+  }
+  body.simple-ui .connection-strip .mini-button { flex: 0 0 auto; }
+}
+
+/* Small live ultrasonic distance chip (top-left of the camera, simple view) */
+.simple-dist {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  z-index: 3;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(10, 10, 14, .72);
+  border: 1px solid var(--line);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: .05em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.simple-dist[data-state="offline"] { color: var(--muted); }
+.simple-dist[data-state="close"]   { color: #ffb020; border-color: rgba(255, 176, 32, .6); }
+.simple-dist[data-state="ready"]   { color: var(--green); border-color: rgba(46, 229, 143, .55); }
+@media (orientation: landscape) and (max-height: 520px) {
+  .simple-dist { top: 12px; left: 12px; font-size: 11px; padding: 4px 8px; }
+}
+
+/* ========== MANUAL | SEMI | AUTO tabs (top bar, simple view only) ========== */
+.simple-modes { display: none; }
+body.simple-ui .simple-modes {
+  display: inline-flex;
+  flex: 0 0 auto;
+  padding: 3px;
+  gap: 3px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel);
+}
+.simple-modes button {
+  border: 0;
+  border-radius: 999px;
+  padding: 7px 14px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: .1em;
+  cursor: pointer;
+}
+.simple-modes button.active {
+  background: var(--accent);
+  color: #fff;
+  box-shadow: 0 2px 10px rgba(230, 25, 46, .4);
+}
+
+/* Parts that belong to one mode only */
+.simple-auto-head,
+.simple-auto-status,
+.simple-auto-start,
+.simple-arm { display: none; }
+.simple-view[data-mode="manual"] .simple-pick { display: none; }
+.simple-view[data-mode="manual"] .simple-arm { display: grid; }
+.simple-view[data-mode="auto"] .simple-pick { display: none; }
+.simple-view[data-mode="auto"] .simple-auto-head { display: flex; }
+.simple-view[data-mode="auto"] .simple-auto-status { display: block; }
+.simple-view[data-mode="auto"] .simple-auto-start { display: block; }
+
+/* ---------- AUTO: camera fills the screen ---------- */
+.simple-view[data-mode="auto"] {
+  grid-template-columns: minmax(0, 1fr) !important;
+  grid-template-rows: minmax(0, 1fr) !important;
+  grid-template-areas: "center" !important;
+}
+.simple-view[data-mode="auto"] .simple-pad { display: none; }
+.simple-view[data-mode="auto"] .simple-center { gap: 8px; }
+
+.simple-auto-head {
+  align-items: center;
+  gap: 10px;
+  padding: 0 4px;
+  font-size: 13px;
+  letter-spacing: .16em;
+  color: var(--text);
+}
+.simple-auto-head b { font-weight: 950; }
+.simple-live-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.simple-auto-head.live .simple-live-dot {
+  background: var(--accent-bright);
+  box-shadow: 0 0 10px var(--accent-bright);
+  animation: simple-ready-pulse 1s ease-in-out infinite;
+}
+.simple-auto-prog {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: .08em;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+.simple-auto-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--panel2);
+  overflow: hidden;
+}
+.simple-auto-track i {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--accent);
+  transition: width .3s ease;
+}
+.simple-auto-status p {
+  margin: 6px 2px 0;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.simple-auto-start {
+  width: 100%;
+  min-height: 58px;
+  border: 0;
+  border-radius: var(--radius);
+  background: #fff;
+  color: #0b0b0e;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 950;
+  letter-spacing: .14em;
+  cursor: pointer;
+}
+.simple-auto-start.abort { background: var(--accent); color: #fff; }
+
+/* ---------- MANUAL: one-tap arm actions ---------- */
+.simple-arm {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+.simple-arm button {
+  min-height: 58px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel2);
+  color: var(--text);
+  font: inherit;
+  font-size: 20px;
+  line-height: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.simple-arm button small {
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: .12em;
+  color: var(--muted);
+}
+.simple-arm button:active,
+.simple-arm button.busy {
+  background: var(--accent);
+  border-color: var(--accent-bright);
+}
+.simple-arm button.busy small,
+.simple-arm button:active small { color: #fff; }
+
+/* Phones sideways: smaller bars so the camera keeps its height */
+@media (orientation: landscape) and (max-height: 520px) {
+  .simple-modes button { padding: 6px 10px; font-size: 10px; }
+  .simple-auto-start { min-height: 44px; font-size: 13px; }
+  .simple-arm button { min-height: 44px; font-size: 16px; gap: 2px; }
+  .simple-arm button small { font-size: 8px; }
+  .simple-auto-head { font-size: 11px; }
+  .simple-auto-status p { font-size: 12px; margin-top: 4px; }
+}
+@media (orientation: landscape) and (max-height: 520px) and (max-width: 760px) {
+  body.simple-ui .brand > div { display: none; }
+}

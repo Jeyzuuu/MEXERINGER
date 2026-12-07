@@ -1,0 +1,10 @@
+{
+    "grasp_forward": 2.392,
+    "grasp_side": 0.39,
+    "pivot_forward": 1.3,
+    "body_rear": 0.85,
+    "body_half_width": 1.3,
+    "body_front_gap": 0.45,
+    "ball_radius_ratio": 0.164,
+    "drive_trim": -0.06922575258374827
+}

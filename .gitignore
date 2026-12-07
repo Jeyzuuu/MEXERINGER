@@ -1,0 +1,17 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Temporary / editor files
+*.tmp
+*.swp
+.DS_Store
+.vscode/
+
+# Arduino build output
+build/
+
+# Backups
+*.bak

@@ -1,0 +1,455 @@
+/* responsive.css — makes the controller usable on phones (portrait + landscape),
+   tablets and computers. Loaded AFTER style.css, so it overrides it. */
+
+html, body { overscroll-behavior: none; }
+
+button:focus-visible, select:focus-visible, input:focus-visible {
+  outline: 2px solid var(--accent-bright);
+  outline-offset: 2px;
+}
+
+.landscape-hint { display: none; }
+.tabbar { display: none; }
+.kbd-hint { display: none; }
+
+/* ===== COMPUTERS: bigger text, centred, keyboard hint ===== */
+@media (min-width: 1100px) and (hover: hover) and (pointer: fine) {
+  .controller-grid { max-width: 1760px; margin: 0 auto; }
+  .brand small { font-size: 10px; }
+  .eyebrow { font-size: 10px; }
+  .connection-label { font-size: 12px; }
+  .camera-heading strong { font-size: 12px; }
+  .live-state, .calibration-state { font-size: 9px; }
+  .mini-button, .connect-button, .home-button { font-size: 11px; }
+  .mode-heading, .sort-heading span:last-child { font-size: 10px; }
+  .mode-note, .calibration-help { font-size: 10px; }
+  .workflow-step strong { font-size: 10px; }
+  .workflow-step small { font-size: 9px; }
+  .workflow-head p, .workflow-status { font-size: 11px; }
+  .vision-sliders label, .vision-common-controls label { font-size: 9px; }
+  .drive-readout, .drive-footer { font-size: 10px; }
+  .joystick-ring { cursor: grab; }
+  .kbd-hint {
+    display: block;
+    margin-top: 8px;
+    text-align: center;
+    color: var(--muted);
+    font-size: 10px;
+    letter-spacing: .06em;
+  }
+  .kbd-hint b { color: #ffffff; }
+  .mini-button:hover, .connect-button:hover, .home-button:hover,
+  .mode-option:hover, .preset:hover, .sort-slot:hover { filter: brightness(1.15); }
+}
+
+/* ===== SHARED: touch-friendly sizes for phones and portrait screens ===== */
+@media (orientation: portrait),
+       (orientation: landscape) and (max-height: 520px),
+       (orientation: landscape) and (max-width: 820px) {
+  .mini-button, .connect-button, .home-button { min-height: 40px; font-size: 11px; padding: 8px 12px; }
+  .connection-strip select { height: 40px; max-width: none; flex: 1 1 90px; font-size: 13px; }
+  .camera-actions select { height: 40px; width: 58px; font-size: 13px; }
+  .calibration-toolbar select { height: 38px; max-width: none; font-size: 12px; }
+  .mode-option { height: 44px; font-size: 11px; }
+  .sort-slot { height: 46px; font-size: 13px; }
+  .preset { padding: 11px 4px; font-size: 10px; }
+  .vision-tab { height: 38px; font-size: 10px; }
+  .eyebrow { font-size: 10px; }
+  .mode-heading, .sort-heading span:last-child { font-size: 10px; }
+  .mode-note, .calibration-help { font-size: 11px; min-height: 0; }
+  .camera-heading strong, .vision-calibration-heading strong { font-size: 12px; }
+  .live-state, .calibration-state { font-size: 10px; }
+  .vision-sliders label, .vision-common-controls label { font-size: 10px; }
+  .vision-sliders input, .vision-common-controls input { height: 26px; }
+  .vision-counts span { font-size: 10px; }
+  .vision-counts b { font-size: 16px; }
+  .calibration-actions .mini-button { font-size: 10px; }
+  .workflow-head p { font-size: 11px; }
+  .workflow-step { padding: 8px; }
+  .workflow-step strong { font-size: 11px; }
+  .workflow-step small { font-size: 10px; }
+  .workflow-step > span { font-size: 8px; }
+  .workflow-status { font-size: 11px; }
+  .workflow-start { min-height: 46px; font-size: 12px; }
+  .drive-readout { font-size: 11px; }
+
+  .center-bay {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-y;
+  }
+  .center-bay > * { flex: none; }
+  .camera-card { height: auto; }
+  .camera-frame { flex: none; aspect-ratio: 4 / 3; min-height: 0; }
+  .vision-calibration-card { overflow: visible; }
+  .calibration-preview { height: auto; aspect-ratio: 4 / 3; }
+
+  .tabbar {
+    display: grid;
+    gap: 6px;
+    background: #0d0d10;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 6px;
+  }
+  .tab {
+    height: 46px;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--muted);
+    font-weight: 900;
+    font-size: 11px;
+    letter-spacing: .09em;
+  }
+  .tab.active {
+    background: var(--accent);
+    color: #ffffff;
+    box-shadow: inset 0 -3px 0 #ffffff;
+  }
+}
+
+/* ===== PORTRAIT PHONES / TABLETS and small landscape windows: one panel at a time ===== */
+@media (orientation: portrait),
+       (orientation: landscape) and (max-width: 820px) and (min-height: 521px) {
+  body { display: flex; flex-direction: column; }
+
+  .topbar {
+    display: grid;
+    height: auto;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "brand stop" "conn conn";
+    gap: 8px 10px;
+    padding: 8px 10px;
+    padding-top: max(8px, env(safe-area-inset-top));
+    padding-left: max(10px, env(safe-area-inset-left));
+    padding-right: max(10px, env(safe-area-inset-right));
+  }
+  .brand { grid-area: brand; }
+  .brand small {
+    display: block;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: unset;
+    font-size: 8.5px;
+    line-height: 1.25;
+  }
+  .brand strong { font-size: 14px; }
+  .stop-button { grid-area: stop; height: 42px; min-width: 96px; font-size: 13px; padding: 0 10px; }
+
+  .connection-strip {
+    grid-area: conn;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+  }
+  .connection-label { font-size: 11px; margin-right: 2px; }
+  .connection-strip select {
+    height: 36px;
+    min-width: 110px;
+    flex: 1 1 110px;
+    font-size: 12px;
+  }
+  .connection-strip .mini-button,
+  .connection-strip .connect-button {
+    min-height: 36px;
+    padding: 6px 9px;
+    font-size: 10px;
+    white-space: nowrap;
+  }
+  .connection-strip #toggleCalibrationBtn,
+  .connection-strip #shutdownButton {
+    flex: 1 1 auto;
+    text-align: center;
+  }
+
+  .controller-grid {
+    display: grid;
+    flex: 1;
+    height: auto;
+    min-height: 0;
+    padding: 10px 10px calc(10px + env(safe-area-inset-bottom));
+    gap: 10px;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+  .drive-bay, .center-bay, .arm-bay { grid-column: 1; grid-row: 1; min-height: 0; }
+  .tabbar { grid-column: 1; grid-row: 2; grid-template-columns: repeat(4, 1fr); }
+
+  body[data-tab="drive"]  .center-bay, body[data-tab="drive"]  .arm-bay { display: none; }
+  body[data-tab="arm"]    .drive-bay,  body[data-tab="arm"]    .center-bay { display: none; }
+  body[data-tab="camera"] .drive-bay,  body[data-tab="camera"] .arm-bay { display: none; }
+  body[data-tab="mode"]   .drive-bay,  body[data-tab="mode"]   .arm-bay { display: none; }
+  body[data-tab="camera"] .mode-card { display: none; }
+  body[data-tab="mode"]   .camera-card, body[data-tab="mode"] .vision-calibration-card { display: none; }
+
+  .control-bay { padding: 12px; }
+  .joystick-ring {
+    width: min(78vw, 46svh, 360px);
+    height: min(78vw, 46svh, 360px);
+    min-width: 0; min-height: 0; max-width: none; max-height: none;
+  }
+  .joystick-thumb { width: 24%; height: 24%; }
+  .axis-label { font-size: 10px; }
+  .drive-footer { padding-top: 6px; font-size: 11px; }
+  .speed-control { width: 100%; font-size: 11px; }
+  .speed-control input { flex: 1; width: auto; height: 32px; }
+  .speed-control b { font-size: 12px; min-width: 36px; }
+  .bay-heading h2 { font-size: 16px; }
+}
+
+/* ===== PHONE LANDSCAPE: drive on the left, tabs for the rest on the right ===== */
+@media (orientation: landscape) and (max-height: 520px) {
+  body { display: flex; flex-direction: column; }
+
+  .topbar {
+    display: grid !important;
+    height: auto !important;
+    grid-template-columns: minmax(0, 1fr) 84px !important;
+    grid-template-areas:
+      "brand stop"
+      "conn conn" !important;
+    gap: 4px 8px;
+    padding: 4px max(8px, env(safe-area-inset-right)) 4px max(8px, env(safe-area-inset-left));
+  }
+  .brand {
+    grid-area: brand !important;
+    gap: 7px;
+    min-width: 0;
+  }
+  .brand-mark { width: 26px; height: 26px; font-size: 14px; border-radius: 8px; }
+  .brand strong { font-size: 10.5px; letter-spacing: .1em; }
+  .brand small {
+    display: block !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    font-size: 7.5px !important;
+    line-height: 1.2 !important;
+    margin-top: 1px;
+  }
+  .stop-button {
+    grid-area: stop !important;
+    height: 30px;
+    min-width: 0;
+    font-size: 10px;
+    padding: 0 8px;
+    gap: 5px;
+    align-self: center;
+  }
+  .connection-strip {
+    grid-area: conn !important;
+    display: flex;
+    justify-content: flex-start;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 5px;
+    width: 100%;
+    overflow: hidden;
+  }
+  .connection-label {
+    display: inline-block;
+    font-size: 9px;
+  }
+  .connection-strip select {
+    height: 26px;
+    flex: 1 1 105px;
+    min-width: 80px;
+    max-width: 145px;
+    font-size: 10px;
+    padding: 0 6px;
+  }
+  .connect-button,
+  .connection-strip .mini-button {
+    min-height: 26px;
+    height: 26px;
+    padding: 0 8px;
+    font-size: 9px;
+    min-width: 0;
+    white-space: nowrap;
+  }
+  .connection-strip #toggleCalibrationBtn,
+  .connection-strip #shutdownButton {
+    flex: 1 1 auto;
+  }
+
+  .controller-grid {
+    display: grid;
+    flex: 1;
+    height: auto;
+    min-height: 0;
+    padding: 5px max(8px, env(safe-area-inset-right)) 5px max(8px, env(safe-area-inset-left));
+    gap: 6px;
+    grid-template-columns: minmax(0, .86fr) minmax(0, 1.14fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .drive-bay {
+    grid-column: 1;
+    grid-row: 1 / 3;
+    padding: 7px 9px;
+    overflow: hidden;
+  }
+  .center-bay, .arm-bay {
+    grid-column: 2;
+    grid-row: 2;
+    min-height: 0;
+  }
+  .tabbar {
+    grid-column: 2;
+    grid-row: 1;
+    grid-template-columns: repeat(3, 1fr);
+    padding: 3px;
+    gap: 4px;
+    border-radius: 10px;
+  }
+  .tab { height: 28px; font-size: 10px; border-radius: 8px; }
+  .tab[data-tab="drive"] { display: none; }
+
+  body[data-tab="arm"]    .center-bay { display: none !important; }
+  body[data-tab="camera"] .arm-bay,
+  body[data-tab="camera"] .mode-card { display: none !important; }
+  body[data-tab="mode"]   .arm-bay,
+  body[data-tab="mode"]   .camera-card,
+  body[data-tab="mode"]   .vision-calibration-card { display: none !important; }
+
+  /* Symmetrical 2-Row Drive Readout: LEFT & RIGHT on Row 1, Pills on Row 2 */
+  #driveReadout {
+    display: grid !important;
+    grid-template-columns: 1fr 1fr !important;
+    grid-template-areas:
+      "left right"
+      "spd dist" !important;
+    gap: 4px 6px !important;
+    margin: 2px 0 4px !important;
+    font-size: 8.5px !important;
+    align-items: center;
+  }
+  #driveReadout > span:first-child { grid-area: left; text-align: left; }
+  #driveReadout > span:last-child  { grid-area: right; text-align: right; }
+  .speedometer-pill { grid-area: spd; }
+  .distance-pill    { grid-area: dist; }
+  #driveReadout b { font-size: 11px; margin-left: 3px; }
+  .speedometer-pill,
+  .distance-pill {
+    min-width: 0 !important;
+    width: 100%;
+    padding: 3px 6px !important;
+    border-radius: 8px !important;
+  }
+  .speedometer-pill .spd-main,
+  .distance-pill .dist-main { font-size: 12px !important; }
+  .speedometer-pill .spd-sub,
+  .distance-pill .dist-status { font-size: 7px !important; margin-top: 1px !important; }
+
+  /* Circular Joystick */
+  .joystick-ring {
+    width: min(43vh, 170px) !important;
+    height: min(43vh, 170px) !important;
+    min-width: 0 !important;
+    min-height: 0 !important;
+    max-width: 170px !important;
+    max-height: 170px !important;
+    aspect-ratio: 1 / 1 !important;
+  }
+  .joystick-thumb {
+    width: 44px !important;
+    height: 44px !important;
+  }
+  .drive-footer { font-size: 9px; padding-top: 2px; }
+  .speed-control input { width: 64px; height: 22px; }
+
+  /* Right Panel (ARM / CAMERA / MODE) — Contained & Scrollable */
+  .center-bay {
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .mode-option { height: 32px; font-size: 10px; }
+  .sort-slot { height: 34px; font-size: 11px; }
+  .preset { padding: 6px 4px; font-size: 9px; }
+  .camera-frame { aspect-ratio: 16 / 9; max-height: 48vh; }
+  .mini-button, .connect-button, .home-button { min-height: 28px; }
+
+  /* Scroll the entire ARM panel directly so Manual, Semi-Auto, and Auto never clip */
+  .arm-bay {
+    padding: 7px 9px;
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-y !important;
+  }
+  .bay-heading {
+    min-height: 0;
+    margin-bottom: 5px;
+  }
+  .bay-heading .eyebrow { display: none; }
+  .bay-heading h2 { font-size: 12px; margin: 0; }
+  .home-button { min-height: 26px; padding: 3px 9px; font-size: 9px; }
+
+  /* Unlock inner wrappers in Manual, Semi-Auto, and Auto so they flow naturally */
+  .arm-bay > div:not(.bay-heading),
+  .arm-bay .workflow-card,
+  .arm-bay .workflow-body,
+  .arm-bay .workflow-steps {
+    flex: none !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+    touch-action: pan-y;
+  }
+
+  .arm-bay .av3 {
+    flex: none !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    margin-top: 2px;
+    gap: 6px;
+  }
+
+  /* Full 3D Viewport in Manual Mode */
+  .arm-bay .av3-stage,
+  .arm-3d-stage {
+    flex: none !important;
+    height: 240px !important;
+    min-height: 240px !important;
+    margin: 2px 0 !important;
+    overflow: hidden !important;
+  }
+
+  /* Compact read-only 3D preview in Semi-Auto / Auto so workflow buttons stay accessible */
+  .arm-bay .workflow-card .arm-3d-stage,
+  .arm-bay [id*="semi"] .arm-3d-stage,
+  .arm-bay [id*="auto"] .arm-3d-stage {
+    height: 115px !important;
+    min-height: 115px !important;
+  }
+
+  .arm-bay .av3-stage svg,
+  .arm-3d-stage svg {
+    width: 100% !important;
+    height: 100% !important;
+    transform: scale(1.28);
+    transform-origin: center 55%;
+  }
+
+  .arm-bay .av3-sliders,
+  .arm-visual,
+  .arm-grid {
+    flex: none !important;
+    height: auto !important;
+    min-height: 0 !important;
+    grid-template-rows: auto !important;
+    overflow: visible !important;
+  }
+
+  .arm-bay .av3-presets { display: none; }
+  .arm-bay .av3-grip { padding: 5px 6px; gap: 4px; }
+  .arm-bay .av3-gmain button { height: 26px; }
+}

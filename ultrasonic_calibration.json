@@ -1,0 +1,60 @@
+{
+  "points": [
+    {
+      "actual": 2.0,
+      "raw": 3.09,
+      "spread": 0.02,
+      "missing": 0.0,
+      "n": 42
+    },
+    {
+      "actual": 4.0,
+      "raw": 5.35,
+      "spread": 0.98,
+      "missing": 0.0,
+      "n": 42
+    },
+    {
+      "actual": 5.0,
+      "raw": 5.37,
+      "spread": 1.6,
+      "missing": 0.0,
+      "n": 42
+    },
+    {
+      "actual": 6.0,
+      "raw": 7.96,
+      "spread": 2.31,
+      "missing": 0.0,
+      "n": 42
+    },
+    {
+      "actual": 7.0,
+      "raw": 7.31,
+      "spread": 0.01,
+      "missing": 0.0,
+      "n": 41
+    },
+    {
+      "actual": 10.0,
+      "raw": 14.46,
+      "spread": 2.02,
+      "missing": 0.0,
+      "n": 42
+    },
+    {
+      "actual": 15.0,
+      "raw": 18.44,
+      "spread": 1.29,
+      "missing": 0.0,
+      "n": 42
+    },
+    {
+      "actual": 20.0,
+      "raw": 45.17,
+      "spread": 25.42,
+      "missing": 0.0,
+      "n": 42
+    }
+  ]
+}
