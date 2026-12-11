@@ -1,0 +1,14 @@
+{
+    "close": {
+        "target_cm": 3.7,
+        "tolerance_cm": 0.4,
+        "grasp_forward": 2.504,
+        "grasp_side": 0.181
+    },
+    "long": {
+        "target_cm": 6.0,
+        "tolerance_cm": 0.05,
+        "grasp_forward": 2.621,
+        "grasp_side": 0.117
+    }
+}

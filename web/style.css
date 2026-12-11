@@ -143,8 +143,7 @@ button:disabled {
 }
 
 .connection-strip select,
-.camera-actions select,
-.calibration-toolbar select {
+.camera-actions select {
   height: 32px;
   max-width: 118px;
   background: #19191f;
@@ -688,249 +687,6 @@ button:disabled {
 
 .camera-actions .mini-button {
   padding: 6px 9px;
-}
-
-/* CALIBRATION PANEL */
-
-.vision-calibration-card {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  flex: none;
-  padding: 10px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-}
-
-body.vision-calibration-open .vision-calibration-card {
-  display: flex;
-  flex: 1.2;
-  min-height: 0;
-  overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: #3a3a45 #111115;
-}
-
-body.vision-calibration-open .mode-card {
-  display: none;
-}
-
-body.vision-calibration-open .camera-card {
-  flex: 0.85;
-  min-height: 150px;
-}
-
-.vision-calibration-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  text-align: left;
-}
-
-.vision-calibration-heading strong {
-  display: block;
-  font-size: 10px;
-  letter-spacing: .1em;
-  margin-top: 3px;
-  color: #ffffff;
-}
-
-.calibration-state {
-  font-size: 8px;
-  font-weight: 900;
-  letter-spacing: .1em;
-  color: var(--muted);
-}
-
-.calibration-state.active {
-  color: var(--green);
-}
-
-.calibration-preview {
-  width: 100%;
-  min-height: 130px;
-  max-height: 220px;
-  flex: none;
-  position: relative;
-  overflow: hidden;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.calibration-preview img {
-  max-width: 100%;
-  max-height: 220px;
-  width: auto;
-  height: auto;
-  object-fit: contain;
-  border: 1px solid #2e2e38;
-  border-radius: 8px;
-  background: #050507;
-  display: none;
-}
-
-.calibration-preview img.visible {
-  display: block;
-}
-
-#calibrationPlaceholder {
-  width: 100%;
-  height: 130px;
-  display: grid;
-  place-items: center;
-  border: 1px solid #2e2e38;
-  border-radius: 8px;
-  background: #050507;
-  color: var(--muted);
-  font-size: 9px;
-  font-weight: 800;
-  letter-spacing: .12em;
-  text-align: center;
-  padding: 8px;
-}
-
-.calibration-toolbar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-}
-
-.calibration-toolbar label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 8px;
-  color: var(--muted);
-  font-weight: 800;
-  letter-spacing: .08em;
-}
-
-.calibration-toolbar select {
-  height: 28px;
-  max-width: 145px;
-  font-size: 9px;
-}
-
-.calibration-toolbar .mini-button {
-  color: #ffffff;
-  border-color: var(--accent);
-  background: #2b0b10;
-}
-
-.vision-counts {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 5px;
-}
-
-.vision-counts span {
-  background: #0a0a0d;
-  border: 1px solid #282830;
-  border-radius: 7px;
-  padding: 6px 3px;
-  font-size: 8px;
-  color: var(--muted);
-  letter-spacing: .07em;
-  text-align: center;
-}
-
-.vision-counts b {
-  display: block;
-  margin-top: 3px;
-  color: #ffffff;
-  font-size: 14px;
-  font-variant-numeric: tabular-nums;
-}
-
-.vision-color-tabs {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 5px;
-}
-
-.vision-tab {
-  height: 27px;
-  border: 1px solid var(--line);
-  background: #19191f;
-  color: #9e9ea8;
-  border-radius: 7px;
-  font-size: 8px;
-  font-weight: 900;
-  letter-spacing: .08em;
-}
-
-.vision-tab.active[data-color="orange"] {
-  background: #593216;
-  color: #ffc28b;
-  border-color: #a56837;
-}
-
-.vision-tab.active[data-color="white"] {
-  background: #f0f0f5;
-  color: #08080a;
-  border-color: #ffffff;
-}
-
-.vision-sliders,
-.vision-common-controls {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 7px 10px;
-}
-
-.vision-sliders label,
-.vision-common-controls label {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  align-items: center;
-  gap: 3px 5px;
-  color: #b4b4be;
-  font-size: 8px;
-  font-weight: 800;
-  letter-spacing: .05em;
-  min-width: 0;
-}
-
-.vision-sliders output,
-.vision-common-controls output {
-  color: #ffffff;
-  font-size: 9px;
-  font-variant-numeric: tabular-nums;
-}
-
-.vision-sliders input,
-.vision-common-controls input {
-  grid-column: 1 / -1;
-  width: 100%;
-  margin: 0;
-  accent-color: var(--accent-bright);
-}
-
-.vision-common-controls {
-  grid-template-columns: 1fr;
-}
-
-.calibration-actions {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 6px;
-}
-
-.calibration-actions .mini-button {
-  padding: 7px 4px;
-  font-size: 8px;
-}
-
-.calibration-help {
-  color: var(--muted);
-  font-size: 8px;
-  line-height: 1.4;
-  margin: 0;
-  text-align: left;
 }
 
 /* MODE AND SORTING CARD */
@@ -1795,15 +1551,6 @@ body[data-mode="auto"] .mode-option[data-mode="auto"].active {
     min-height: 32px;
     font-size: 8px;
   }
-
-  body.vision-calibration-open .camera-card {
-    flex: 0.7;
-    min-height: 120px;
-  }
-
-  .calibration-preview {
-    max-height: 120px;
-  }
 }
 
 /* SHORT LANDSCAPE */
@@ -1857,10 +1604,6 @@ body[data-mode="auto"] .mode-option[data-mode="auto"].active {
 
   .mode-note {
     min-height: 14px;
-  }
-
-  .calibration-preview {
-    max-height: 90px;
   }
 }
 
@@ -2080,3 +1823,34 @@ body[data-mode="auto"] .mode-option[data-mode="auto"].active {
 .pi-temp[data-state="ok"]   { color: var(--green); border-color: rgba(46, 229, 143, .45); }
 .pi-temp[data-state="warm"] { color: #ffb020; border-color: rgba(255, 176, 32, .55); }
 .pi-temp[data-state="hot"]  { color: #fff; background: var(--accent); border-color: var(--accent-bright); }
+
+/* Light mode colours: web/light.css (generated by tools/make_light_css.py) */
+#themeToggle { min-width: 34px; font-size: 15px; line-height: 1; }
+
+/* Pickup range picker (Semi / Auto panels): CLOSE or LONG range */
+.pickup-range-picker {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 8px 12px;
+  margin-bottom: 8px;
+  border-radius: 8px;
+  background: #10151d;
+  border: 1px solid #263142;
+}
+.pickup-range-picker .eyebrow { margin: 0; }
+.pickup-range-picker > div { display: flex; gap: 4px; justify-content: flex-end; }
+.pickup-range-picker .pickup-range-note {
+  grid-column: 1 / -1;
+  color: #8b9bb4;
+  font-size: 11px;
+}
+
+.pickup-range-now {
+  font-size: 12px;
+  letter-spacing: .1em;
+  color: #8b9bb4;
+}
+.pickup-range-now[data-range="close"],
+.pickup-range-now[data-range="long"] { color: #18be70; }

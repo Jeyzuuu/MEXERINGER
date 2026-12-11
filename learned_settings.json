@@ -1,0 +1,15 @@
+{
+    "DRIVE": {
+        "creep_pulse_min_s": 0.08,
+        "creep_pulse_max_s": 0.24,
+        "creep_settle_s": 0.55,
+        "ball_step_min_s": 0.28,
+        "ball_step_max_s": 0.765,
+        "turn_pulse_s": 0.109
+    },
+    "geometry": {
+        "grasp_forward": 2.621,
+        "grasp_side": 0.117
+    },
+    "profile": "long"
+}

@@ -115,15 +115,39 @@ const float SYNC_KI = 2.0;          // PWM per pulse-second (learns imbalance)
 const float SYNC_BIAS_MAX = 45.0;   // learned imbalance limit (PWM)
 const float SYNC_CORR_MAX = 60.0;   // total correction limit (PWM)
 
+// Straight-line trim. Equal pulse counts only mean "straight" if both wheels
+// cover the same ground per pulse; a slightly bigger/softer tyre or an encoder
+// disc that sits differently makes the robot curve even though the counts
+// match. strimPct shifts the target: positive = left wheel must turn MORE
+// (fixes a drift to the LEFT), negative fixes a drift to the right.
+// Set with STRIM,<percent> (-10..10), stored in EEPROM.
+float strimPct = 0.0;
+const int STRIM_EEPROM_ADDR = 32;
+const unsigned long STRIM_MAGIC = 0x57A10001UL;
+
+// Learned straight-line bias (4 floats) saved across power-cycles.
+// Layout: magic (4 bytes) then syncBias[0..3]. The magic is written last,
+// so an interrupted save is ignored on the next boot.
+const int SBIAS_EEPROM_ADDR = 40;
+const unsigned long SBIAS_MAGIC = 0x5B1A5001UL;
+const float SBIAS_SAVE_DELTA = 0.5;   // only write EEPROM if a bias moved this much
+
 // LM393 boards can produce a burst of edges at one slot edge (slow speeds).
 // Real pulses are >= ~15 ms apart even at full speed, so ignore anything
 // closer together than this.
-const unsigned long ENCODER_DEBOUNCE_US = 2000;
+const unsigned long ENCODER_DEBOUNCE_US = 4000;
 
 // Overall-speed help from the encoders (both wheels together), capped so the
 // robot isn't faster than before for a given power (the app's slow ball
 // approach is tuned for that) but still gets going at low power.
 const float SPEED_BOOST_MAX = 15.0;   // PWM; 0 = pure open loop
+
+// Left spin (left wheel reverse, right forward) turned the robot about 2.6x
+// as far per tap as a right spin in the recordings. Scale left-spin power down
+// so the two directions feel alike. Never goes below SPIN_LEFT_MIN_PWM (below
+// that the motors only whine), so a minimum left spin is not stalled.
+const float SPIN_LEFT_SCALE = 0.75;
+const int SPIN_LEFT_MIN_PWM = 115;
 
 // =====================================================
 // ENCODER VARIABLES
@@ -329,6 +353,7 @@ void stopMotors() {
 
   if (wasActive) {
     sendSpeedTelemetry(0.0, 0.0);
+    saveSyncBias();   // keep what was learned for the next boot
   }
 }
 
@@ -358,6 +383,13 @@ void driveMotors(int leftSpeed, int rightSpeed) {
 
   int newLeftPWM = abs(leftSpeed);
   int newRightPWM = abs(rightSpeed);
+
+  // Spin left: scale power down (see SPIN_LEFT_SCALE), keeping the motor start floor.
+  if (newLeftDir < 0 && newRightDir > 0 && newLeftPWM > 0) {
+    int scaled = (int)(newLeftPWM * SPIN_LEFT_SCALE + 0.5);
+    newLeftPWM = max(min(newLeftPWM, SPIN_LEFT_MIN_PWM), scaled);
+    newRightPWM = max(min(newRightPWM, SPIN_LEFT_MIN_PWM), (int)(newRightPWM * SPIN_LEFT_SCALE + 0.5));
+  }
 
   bool directionChanged = (!motorsActive || newLeftDir != leftDirection || newRightDir != rightDirection);
 
@@ -435,7 +467,7 @@ void loadPickupGate() {
   float t, tol;
   EEPROM.get(UGATE_EEPROM_ADDR + 4, t);
   EEPROM.get(UGATE_EEPROM_ADDR + 8, tol);
-  if (t >= 1.0 && t <= 40.0 && tol >= 0.1 && tol <= 5.0) {
+  if (t >= 1.0 && t <= 40.0 && tol >= 0.05 && tol <= 5.0) {
     pickupTargetCm = t;
     pickupToleranceCm = tol;
   }
@@ -458,6 +490,65 @@ void saveUltrasonicCalibration() {
   EEPROM.put(UCAL_EEPROM_ADDR, UCAL_MAGIC);
   EEPROM.put(UCAL_EEPROM_ADDR + 4, calScale);
   EEPROM.put(UCAL_EEPROM_ADDR + 8, calOffset);
+}
+
+void loadStraightTrim() {
+  unsigned long magic;
+  EEPROM.get(STRIM_EEPROM_ADDR, magic);
+  if (magic != STRIM_MAGIC) {
+    return;
+  }
+  float t;
+  EEPROM.get(STRIM_EEPROM_ADDR + 4, t);
+  if (t >= -10.0 && t <= 10.0) {
+    strimPct = t;
+  }
+}
+
+void saveStraightTrim() {
+  EEPROM.put(STRIM_EEPROM_ADDR, STRIM_MAGIC);
+  EEPROM.put(STRIM_EEPROM_ADDR + 4, strimPct);
+}
+
+void printStraightTrim() {
+  Serial.print(F("STRIM,"));
+  Serial.println(strimPct, 2);
+}
+
+float lastSavedBias[4] = {0.0, 0.0, 0.0, 0.0};
+
+void loadSyncBias() {
+  unsigned long magic;
+  EEPROM.get(SBIAS_EEPROM_ADDR, magic);
+  if (magic != SBIAS_MAGIC) {
+    return;
+  }
+  for (byte i = 0; i < 4; i++) {
+    float v;
+    EEPROM.get(SBIAS_EEPROM_ADDR + 4 + i * 4, v);
+    if (v >= -SYNC_BIAS_MAX && v <= SYNC_BIAS_MAX) {
+      syncBias[i] = v;
+      lastSavedBias[i] = v;
+    }
+  }
+}
+
+// Writes only when a bias has moved enough to matter (limits EEPROM wear).
+void saveSyncBias() {
+  bool changed = false;
+  for (byte i = 0; i < 4; i++) {
+    if (fabs(syncBias[i] - lastSavedBias[i]) >= SBIAS_SAVE_DELTA) {
+      changed = true;
+    }
+  }
+  if (!changed) {
+    return;
+  }
+  for (byte i = 0; i < 4; i++) {
+    EEPROM.put(SBIAS_EEPROM_ADDR + 4 + i * 4, syncBias[i]);
+    lastSavedBias[i] = syncBias[i];
+  }
+  EEPROM.put(SBIAS_EEPROM_ADDR, SBIAS_MAGIC);   // magic last: marks a complete save
 }
 
 void printUltrasonicCalibration() {
@@ -601,7 +692,13 @@ void updateWheelSync() {
   // > 0 means the left wheel is ahead of where it should be.
   float wL = baseLeftPWM;
   float wR = baseRightPWM;
-  float err = ((float)l * wR - (float)r * wL) / max(wL, wR);
+  // Straight-line trim (forward/reverse only): scale the left count so the
+  // left wheel has to travel strimPct % further before counting as level.
+  float lScaled = (float)l;
+  if (syncMode == 0 || syncMode == 1) {
+    lScaled /= (1.0 + strimPct / 100.0);
+  }
+  float err = (lScaled * wR - (float)r * wL) / max(wL, wR);
 
   syncBias[syncMode] = constrain(syncBias[syncMode] + SYNC_KI * err * dt, -SYNC_BIAS_MAX, SYNC_BIAS_MAX);
   syncCorr = constrain(SYNC_KP * err + syncBias[syncMode], -SYNC_CORR_MAX, SYNC_CORR_MAX);
@@ -693,7 +790,7 @@ void processCommand(String command) {
     }
     float t = command.substring(6, comma).toFloat();
     float tol = command.substring(comma + 1).toFloat();
-    if (t < 1.0 || t > 40.0 || tol < 0.1 || tol > 5.0) {
+    if (t < 1.0 || t > 40.0 || tol < 0.05 || tol > 5.0) {
       Serial.println(F("ERR UGATE RANGE"));
       return;
     }
@@ -701,6 +798,27 @@ void processCommand(String command) {
     pickupToleranceCm = tol;
     savePickupGate();
     printPickupGate();
+    return;
+  }
+
+  // STRAIGHT-LINE TRIM: STRIM? | STRIM,<percent>  (+ fixes a left drift)
+  if (command == "STRIM?") {
+    printStraightTrim();
+    return;
+  }
+  if (command.startsWith("STRIM,")) {
+    float t = command.substring(6).toFloat();
+    if (t < -10.0 || t > 10.0) {
+      Serial.println(F("ERR STRIM RANGE"));
+      return;
+    }
+    strimPct = t;
+    // The learned imbalance was for the old target: let it relearn
+    syncBias[0] = 0.0;
+    syncBias[1] = 0.0;
+    saveStraightTrim();
+    saveSyncBias();
+    printStraightTrim();
     return;
   }
 
@@ -788,6 +906,8 @@ void setup() {
 
   loadUltrasonicCalibration();
   loadPickupGate();
+  loadStraightTrim();
+  loadSyncBias();
 
   // Initialize motors
   stopMotors();

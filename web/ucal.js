@@ -8,6 +8,10 @@
   if (!pill) return;
   const say = m => (typeof toast === 'function' ? toast(m) : alert(m));
   const SUGGESTED = [4, 5, 7, 10, 15, 20];
+  const RANGES = [
+    { key: 'close', label: 'CLOSE RANGE', hint: 'ball right at the gripper (default 4 cm)' },
+    { key: 'long', label: 'LONG RANGE', hint: 'ball further out in front of the robot' },
+  ];
 
   const modal = document.createElement('div');
   modal.className = 'ucal-backdrop';
@@ -54,21 +58,30 @@
           <strong>READY-TO-PICK-UP DISTANCE</strong>
           <small id="ucalGateNow"></small>
         </div>
-        <p class="ucal-gate-help">Put the ball exactly where the gripper grabs it best, then press
-          <b>USE CURRENT READING</b> (or type the distance) and <b>SAVE</b>. The robot reports
-          READY TO PICK UP only inside this window, and won't drive forward closer than it.</p>
-        <div class="ucal-gate-row">
-          <label>DISTANCE
-            <input type="number" id="ucalGateTarget" min="1" max="40" step="0.1" inputmode="decimal" placeholder="cm">
-          </label>
-          <label>± TOLERANCE
-            <input type="number" id="ucalGateTol" min="0.1" max="5" step="0.1" inputmode="decimal" placeholder="cm">
-          </label>
-        </div>
-        <div class="ucal-gate-row">
-          <button type="button" class="mini-button" id="ucalGateUse">USE CURRENT READING</button>
-          <button type="button" class="workflow-start" id="ucalGateSave">SAVE PICKUP DISTANCE</button>
-        </div>
+        <p class="ucal-gate-help">Each pickup range has its own distance. Put the ball exactly where the
+          gripper grabs it best in that range, then press <b>USE CURRENT READING</b> (or type the distance)
+          and <b>SAVE</b>. The robot picks the range from the reading: ball in the close window → close-range
+          grab, in the long window → long-range grab, anywhere else → not ready. The Arduino brakes at the
+          <b>nearer</b> window and won't drive forward closer than it. Keep the two windows apart.</p>
+        ${RANGES.map(r => `
+        <div class="ucal-gate-range" data-range="${r.key}">
+          <div class="ucal-gate-range-head">
+            <b>${r.label}</b><small>${r.hint}</small>
+            <span class="ucal-gate-active" hidden>BALL HERE</span>
+          </div>
+          <div class="ucal-gate-row">
+            <label>DISTANCE
+              <input type="number" data-field="target" min="1" max="40" step="0.1" inputmode="decimal" placeholder="cm">
+            </label>
+            <label>± TOLERANCE
+              <input type="number" data-field="tol" min="0.1" max="5" step="0.1" inputmode="decimal" placeholder="cm">
+            </label>
+          </div>
+          <div class="ucal-gate-row">
+            <button type="button" class="mini-button" data-act="use">USE CURRENT READING</button>
+            <button type="button" class="workflow-start" data-act="save">SAVE ${r.label} DISTANCE</button>
+          </div>
+        </div>`).join('')}
       </div>
 
       <div class="ucal-actions">
@@ -83,22 +96,33 @@
 
   let timer = null;
   let busy = false;
-  let gateFilled = false;
+  let gateFilled = {};
   let lastCorrected = null;
 
-  // Keep the dashboard texts ("3.7 CM") in step with the stored window
-  function updateGateLabels(g) {
-    if (!g) return;
-    const t = Number(g.target_cm).toFixed(1);
-    const lo = (g.target_cm - g.tolerance_cm).toFixed(1);
-    const hi = (g.target_cm + g.tolerance_cm).toFixed(1);
+  // Keep the dashboard texts ("CLOSE 4.0 CM / LONG 6.3 CM") in step with the stored windows.
+  // The robot picks the range itself: a ball in the close window -> close, long window -> long.
+  function updateGateLabels(ranges) {
+    const c = ranges && ranges.close;
+    const l = ranges && ranges.long;
+    if (!c || c.target_cm == null) return;
+    const cm = r => (r && r.target_cm != null ? Number(r.target_cm).toFixed(1) : '?');
+    const win = r => (r && r.target_cm != null
+      ? `${(r.target_cm - r.tolerance_cm).toFixed(1)}-${(r.target_cm + r.tolerance_cm).toFixed(1)} cm` : 'not set');
     const banner = document.querySelector('#semiDistanceBanner > span');
-    if (banner) banner.textContent = `ULTRASONIC GATE (${t} CM)`;
+    if (banner) banner.textContent = `ULTRASONIC · CLOSE ${cm(c)} / LONG ${cm(l)} CM`;
     const step = document.querySelector('[data-pose-step="idle"] small');
-    if (step) step.textContent = `Align target ball in camera view and brake at ${t} cm.`;
-    pill.title = `Ready to pick up between ${lo} and ${hi} cm. Tap to calibrate the sensor.`;
-    window.mexPickupGate = g;
+    if (step) step.textContent = `Align target ball in camera view. Drive in to ${cm(c)} cm (close range, ` +
+      `robot brakes itself) or stop at ${cm(l)} cm (long range).`;
+    document.querySelectorAll('.pickup-range-note').forEach(el => {
+      el.textContent = `Chosen by the ultrasonic reading: CLOSE ${win(c)} · LONG ${win(l)}` +
+        (c.grasp_estimated ? ' · close-range grip point not calibrated yet (estimated)' : '');
+    });
+    pill.title = `Ready to pick up at ${win(c)} (close) or ${win(l)} (long). Tap to calibrate the sensor.`;
+    window.mexPickupGate = c;          // auto mode drives to the close-range grip point
+    window.mexPickupRanges = ranges;
   }
+  window.mexRefreshGate = () =>
+    call('/api/ultrasonic/cal').then(d => { updateGateLabels(d.ranges); return d; }).catch(() => {});
 
   async function call(url, body) {
     const opts = body === undefined ? {} : {
@@ -166,19 +190,30 @@
       `<button type="button" class="ucal-chip${done.has(v) ? ' done' : ''}" data-v="${v}">${v} cm</button>`).join('');
 
     lastCorrected = (typeof d.distance_cm === 'number' && d.distance_cm < 400) ? d.distance_cm : null;
-    const g = d.pickup_gate;
-    if (g) {
-      updateGateLabels(g);
-      $('ucalGateNow').textContent =
-        `Now: ready between ${(g.target_cm - g.tolerance_cm).toFixed(1)} and ${(g.target_cm + g.tolerance_cm).toFixed(1)} cm`;
-      if (!gateFilled) {
-        $('ucalGateTarget').value = Number(g.target_cm).toFixed(1);
-        $('ucalGateTol').value = Number(g.tolerance_cm).toFixed(1);
-        gateFilled = true;
-      }
+    const ranges = d.ranges || {};
+    updateGateLabels(ranges);
+    const ag = d.arduino_gate;
+    const detected = d.detected_range;
+    const here = detected ? `Ball in ${detected.toUpperCase()} range` : 'Ball in no range';
+    if (!d.connected) {
+      $('ucalGateNow').textContent = 'Arduino not connected.';
+    } else if (ag) {
+      $('ucalGateNow').textContent = `${here} · Arduino brakes at ` +
+        `${(ag.target_cm - ag.tolerance_cm).toFixed(1)}-${(ag.target_cm + ag.tolerance_cm).toFixed(1)} cm`;
     } else {
-      $('ucalGateNow').textContent = d.connected ? 'Reading from Arduino...' : 'Arduino not connected.';
+      $('ucalGateNow').textContent = `${here} · reading from Arduino...`;
     }
+    modal.querySelectorAll('.ucal-gate-range').forEach(box => {
+      const key = box.dataset.range;
+      const r = ranges[key];
+      box.classList.toggle('active', key === detected);
+      box.querySelector('.ucal-gate-active').hidden = key !== detected;
+      if (r && r.target_cm != null && !gateFilled[key]) {
+        box.querySelector('[data-field="target"]').value = Number(r.target_cm).toFixed(1);
+        box.querySelector('[data-field="tol"]').value = Number(r.tolerance_cm).toFixed(1);
+        gateFilled[key] = true;
+      }
+    });
 
     $('ucalApply').disabled = pts.length < 2 || busy;
     $('ucalRecord').disabled = busy;
@@ -189,7 +224,7 @@
   }
 
   function open() {
-    gateFilled = false;
+    gateFilled = {};
     modal.hidden = false;
     refresh();
     clearInterval(timer);
@@ -267,30 +302,36 @@
     }
   });
 
-  $('ucalGateUse').addEventListener('click', () => {
-    if (lastCorrected === null) { say('No reading right now: is the ball in front of the sensor?'); return; }
-    $('ucalGateTarget').value = lastCorrected.toFixed(1);
-  });
-
-  $('ucalGateSave').addEventListener('click', async () => {
-    const t = parseFloat($('ucalGateTarget').value);
-    const tol = parseFloat($('ucalGateTol').value);
-    if (!(t >= 1 && t <= 40)) { say('Pickup distance must be between 1 and 40 cm.'); return; }
-    if (!(tol >= 0.1 && tol <= 5)) { say('Tolerance must be between 0.1 and 5 cm.'); return; }
-    try {
-      const d = await call('/api/ultrasonic/gate', { target_cm: t, tolerance_cm: tol });
-      gateFilled = false;
-      render(d);
-      say(`Ready to pick up between ${(t - tol).toFixed(1)} and ${(t + tol).toFixed(1)} cm (saved on the Arduino).`);
-    } catch (err) {
-      say(err.message);
-    }
+  modal.querySelectorAll('.ucal-gate-range').forEach(box => {
+    const key = box.dataset.range;
+    const label = RANGES.find(r => r.key === key).label;
+    const target = box.querySelector('[data-field="target"]');
+    const tolIn = box.querySelector('[data-field="tol"]');
+    box.querySelector('[data-act="use"]').addEventListener('click', () => {
+      if (lastCorrected === null) { say('No reading right now: is the ball in front of the sensor?'); return; }
+      target.value = lastCorrected.toFixed(1);
+    });
+    box.querySelector('[data-act="save"]').addEventListener('click', async () => {
+      const t = parseFloat(target.value);
+      const tol = parseFloat(tolIn.value);
+      if (!(t >= 1 && t <= 40)) { say('Pickup distance must be between 1 and 40 cm.'); return; }
+      if (!(tol >= 0.1 && tol <= 5)) { say('Tolerance must be between 0.1 and 5 cm.'); return; }
+      try {
+        const d = await call('/api/ultrasonic/gate', { profile: key, target_cm: t, tolerance_cm: tol });
+        delete gateFilled[key];
+        render(d);
+        const where = !d.connected ? 'saved; the Arduino gets it when it connects'
+          : d.brake_profile === key ? 'saved; the Arduino brakes here' : 'saved';
+        say(`${label}: ready between ${(t - tol).toFixed(1)} and ${(t + tol).toFixed(1)} cm (${where}).`);
+      } catch (err) {
+        if (err.data && err.data.ranges) render(err.data);
+        say(err.message);
+      }
+    });
   });
 
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && !modal.hidden) close(); });
 
   // Load the stored window once so the dashboard labels are right from the start
-  setTimeout(() => {
-    call('/api/ultrasonic/cal').then(d => updateGateLabels(d.pickup_gate)).catch(() => {});
-  }, 1500);
+  setTimeout(() => window.mexRefreshGate(), 1500);
 })();

@@ -1,6 +1,6 @@
 {
     "orange": {
-        "h_min": 4,
+        "h_min": 9,
         "h_max": 22,
         "s_min": 135,
         "s_max": 255,
@@ -48,5 +48,33 @@
     "blur": 5,
     "view": "annotated",
     "aruco_id": 0,
-    "camera_rotation": 0
+    "camera_mode": "phone",
+    "arena_lines": false,
+    "line_detect": true,
+    "line": {
+        "h_min": 24,
+        "h_max": 50,
+        "s_min": 90,
+        "s_max": 255,
+        "v_min": 100,
+        "v_max": 255
+    },
+    "line_min_area": 120,
+    "arena_mat": {
+        "h_min": 82,
+        "h_max": 112,
+        "s_min": 40,
+        "s_max": 170,
+        "v_min": 30,
+        "v_max": 160
+    },
+    "arena_detect": true,
+    "arena_in_frac": 0.05,
+    "ball_inside_only": true,
+    "ball_inside_min_frac": 0.08,
+    "phone_ball_min_y": 0.5,
+    "phone_ball_min_radius": 28,
+    "phone_ball_min_radius_orange": 20,
+    "phone_arm_mask": [],
+    "camera_rotation": 90
 }

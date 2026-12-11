@@ -23,7 +23,7 @@ ARENA_H_CM = 80.0
 # Physical box dimensions in centimeters
 # Start Zone: 30x30 cm | Pickup Zone: 20x20 cm | Drop-Off Zone: 20x20 cm
 ZONE_CM = {
-    "start": (4.0, 46.0, 34.0, 76.0),     # 30 cm x 30 cm
+    "start": (6.0, 46.0, 36.0, 76.0),     # 30 cm x 30 cm, opposite pickup, same 6 cm / 4 cm border margins
     "pickup": (94.0, 56.0, 114.0, 76.0),  # 20 cm x 20 cm
     "dropoff": (94.0, 4.0, 114.0, 24.0),  # 20 cm x 20 cm
 }
@@ -77,8 +77,60 @@ DEFAULT_SETTINGS = {
     "roi_bottom": 0.0,
     "blur": 3,
     "view": "annotated",
-    "aruco_id": 0
+    "aruco_id": 0,
+    # Camera placement: "phone" = camera mounted on the robot (ball + line
+    # view, no robot marker / arena work), "birdseye" = overhead camera.
+    "camera_mode": "phone",
+    # Arena outline (white border) + mat layout estimate. Off for now.
+    "arena_lines": False,
+    # Green guide line on the mat (lime / yellow-green tape)
+    "line_detect": True,
+    "line": {
+        "h_min": 24, "h_max": 50,
+        "s_min": 90, "s_max": 255,
+        "v_min": 100, "v_max": 255
+    },
+    "line_min_area": 120,
+    # Arena mat colour (INSIDE only: dark teal tarpaulin). Anything that is not
+    # mat, white border or green line counts as outside - the floor around the
+    # arena varies (wood, tiles...), so it is never sampled. Measured on the mat:
+    # hue 90-103, sat 63-110, val 55-116 (wood outside: hue 11-12).
+    # POST /api/vision/arena/learn re-learns it from the mat beside the line.
+    "arena_mat": {
+        "h_min": 82, "h_max": 112,
+        "s_min": 40, "s_max": 170,
+        "v_min": 30, "v_max": 160
+    },
+    "arena_detect": True,
+    # A third with at least this share of mat counts as inside (green). The
+    # robot drives forward while at least two thirds are green. Shared with app.py.
+    "arena_in_frac": 0.05,
+    # Phone mode: ignore balls lying outside the arena. A ball counts as inside
+    # when at least this share of the floor around/below it is arena surface
+    # (mat, green line, pickup / drop-off / start zone colours). Measured: balls
+    # outside 0.00, inside 0.13-1.00. Outside colours are never used.
+    "ball_inside_only": True,
+    "ball_inside_min_frac": 0.08,
+    # Phone mode only: balls must be in the lower part of the picture (the
+    # recorded pick-up pose is y 89-92% of the height, radius 47-57 px) and
+    # big enough to be near. Removes the 10-30 false "balls" per frame and
+    # the ball held in the gripper (seen around y 47%).
+    "phone_ball_min_y": 0.50,
+    "phone_ball_min_radius": 28,          # white (printed letters give r<=25 false hits)
+    "phone_ball_min_radius_orange": 20,
+    # Optional fixed polygon covering the robot arm while it is in IDLE/HOME.
+    # Coordinates are normalized (0.0-1.0): [[x1, y1], [x2, y2], ...].
+    # Leave empty until calibrated from an actual phone-camera frame.
+    "phone_arm_mask": []
 }
+
+# Where the robot's own arm sits in the phone picture (IDLE/HOME), found from
+# the recordings: white "balls" at x -0.55..-0.80, y 510-520 px, r 21-29 kept
+# showing in 5 of 7 runs (~4000 times, also while driving) = the arm. Traced on
+# a live 480x640 frame; its right edge (x 140 px) stays left of the real
+# pick-up-pose ball (x ~192) and the ball held in the gripper (x ~173).
+# Used when "phone_arm_mask" in the settings is empty.
+PHONE_ARM_DEFAULT = [[0.0, 0.676], [0.125, 0.689], [0.23, 0.701], [0.292, 0.725], [0.292, 1.0], [0.0, 1.0]]
 
 
 # Robot geometry, in units of the ArUco marker's side length as seen by the
@@ -258,6 +310,19 @@ class BallDetector:
         self._frame_idx = 0
         self._zones_checked_at = -1000
         self._last_marker_quad = None
+        self.latest_arena = None   # printed area inside the white border (see _update_arena)
+        self._arena_miss = 0
+        self.latest_line = None    # green guide line (see _detect_line)
+        self.latest_arena_side = None   # how much of left / centre / right ahead is mat
+        self._mat_samples = []          # HSV of mat pixels beside the line (inside only)
+        self._mat_new = 0               # samples since the mat colour was last re-learned
+        self.arena_mat_learned = None   # (time, detail) of the last automatic re-learn
+        # Zones placed from the arena's outline + the known mat layout
+        # (ZONE_CM), used whenever a zone's printed label can't be read
+        self.latest_layout = None
+        self._layout_shift = None      # which way round the mat lies (0-3)
+        self._layout_miss = 0
+        self._text_seen = {}           # kind -> (x, y, size) of the last label-read zone
         # What the current task needs to see (None = everything, manual mode).
         # Otherwise a set of: "robot", "pickup", "dropoff", "start",
         # "balls:orange", "balls:white", "pickup_only" (balls only inside
@@ -315,13 +380,30 @@ class BallDetector:
         self._cam_ref = None
         self._zones_checked_at = -1000
         self._last_marker_quad = None
+        self.latest_layout = None
+        self._layout_shift = None
+        self._layout_miss = 0
+        self._text_seen = {}
+        self.latest_line = None
 
     def update_settings(self, new_settings):
         merged = deepcopy(DEFAULT_SETTINGS)
-        for color in ("orange", "white", "dropoff", "pickup", "start_zone"):
+        for color in ("orange", "white", "dropoff", "pickup", "start_zone", "line", "arena_mat"):
             if isinstance(new_settings.get(color), dict):
                 merged[color].update(new_settings[color])
         for key in (
+            "camera_mode",
+            "arena_lines",
+            "line_detect",
+            "line_min_area",
+            "arena_detect",
+            "arena_in_frac",
+            "ball_inside_only",
+            "ball_inside_min_frac",
+            "phone_ball_min_y",
+            "phone_ball_min_radius",
+            "phone_ball_min_radius_orange",
+            "phone_arm_mask",
             "min_area",
             "max_area",
             "min_circularity",
@@ -403,6 +485,38 @@ class BallDetector:
         self._last_robot_mask = None
         return None
 
+    def _phone_arm_mask(self, frame_shape):
+        """Return the calibrated, fixed arm-occlusion polygon for phone mode.
+
+        The polygon is configured in normalized image coordinates so it
+        remains valid if the camera stream is resized. An empty/invalid
+        polygon safely disables this feature rather than guessing where the
+        arm appears in the frame.
+        """
+        points = self.settings.get("phone_arm_mask") or PHONE_ARM_DEFAULT
+        if not isinstance(points, (list, tuple)) or len(points) < 3:
+            return None
+
+        h, w = frame_shape[:2]
+        try:
+            pts = np.asarray(points, dtype=np.float32).reshape(-1, 2)
+        except (TypeError, ValueError):
+            return None
+        if len(pts) < 3 or not np.isfinite(pts).all():
+            return None
+        if np.any(pts < 0.0) or np.any(pts > 1.0):
+            return None
+
+        poly = np.empty_like(pts, dtype=np.int32)
+        poly[:, 0] = np.clip(np.round(pts[:, 0] * (w - 1)), 0, w - 1).astype(np.int32)
+        poly[:, 1] = np.clip(np.round(pts[:, 1] * (h - 1)), 0, h - 1).astype(np.int32)
+        if abs(cv2.contourArea(poly.reshape(-1, 1, 2))) < 4.0:
+            return None
+
+        mask = np.zeros((h, w), dtype=np.uint8)
+        cv2.fillPoly(mask, [poly], 255)
+        return mask
+
     def _prepare_color_spaces(self, bgr_frame, blur_k):
         """
         CLAHE lighting normalisation + blur, producing BGR, HSV and LAB with
@@ -470,72 +584,170 @@ class BallDetector:
         if num <= 1:
             return seed
         hit = np.zeros(num, np.uint8)
-        hit[np.unique(lbl[seed > 0])] = 255
+        hit[np.bincount(lbl[seed > 0], minlength=num) > 0] = 255
         hit[0] = 0
         return hit[lbl]
 
-    def _build_ball_masks(self, bgr_frame, hsv_frame, lab_frame, roi_y_top, roi_y_bot):
+    def _arena_region(self, shape):
+        """Where balls may be: the arena found in the last frames (its outline
+        includes the white border, so a ball on the border still counts),
+        and a thin band along its edge. None when the arena is not known
+        (then the whole picture is searched)."""
+        # Only when all four sides were fitted (the layout exists): a
+        # partly seen border would give too small an area and hide real balls
+        arena = self.latest_arena
+        layout = self.latest_layout
+        if (arena is None or layout is None or self._layout_miss > 0
+                or time.time() - arena.get("ts", 0) > 3.0):
+            return None
+        h, w = shape[:2]
+        inside = np.zeros((h, w), np.uint8)
+        cv2.fillPoly(inside, [np.round(np.asarray(layout["arena_quad"])).astype(np.int32)], 255)
+        band_w = max(3, int(round(0.012 * max(w, h))))
+        k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * band_w + 1, 2 * band_w + 1))
+        band = cv2.subtract(inside, cv2.erode(inside, k))
+        return inside, band
+
+    @staticmethod
+    def _drop_edge_slivers(mask, band):
+        """Remove shapes lying mostly along the arena's edge: floor that the
+        outline didn't quite cut off. Left in, a thin ring of it enclosed
+        the whole arena and hid every ball inside it."""
+        num, lbl, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+        if num <= 1:
+            return
+        on_band = np.bincount(lbl[band > 0].ravel(), minlength=num)
+        drop = on_band > 0.45 * stats[:, cv2.CC_STAT_AREA]
+        drop[0] = False
+        if np.any(drop):
+            mask[drop[lbl]] = 0
+
+    @staticmethod
+    def _fill_small_holes(mask, hole_max):
+        """Fill holes (a white highlight on an orange ball) - but only small
+        ones. Filling every hole turned an orange-ish wooden floor that
+        surrounds the arena into one solid blob covering every ball."""
+        inv = cv2.bitwise_not(mask)
+        num, lbl, stats, _ = cv2.connectedComponentsWithStats(inv, connectivity=4)
+        if num <= 1:
+            return
+        h, w = mask.shape[:2]
+        x, y = stats[:, cv2.CC_STAT_LEFT], stats[:, cv2.CC_STAT_TOP]
+        bw, bh = stats[:, cv2.CC_STAT_WIDTH], stats[:, cv2.CC_STAT_HEIGHT]
+        small = (stats[:, cv2.CC_STAT_AREA] <= hole_max) & (x > 0) & (y > 0) \
+            & (x + bw < w) & (y + bh < h)
+        small[0] = False
+        if np.any(small):
+            mask[small[lbl]] = 255
+
+    def _build_ball_masks(self, bgr_frame, hsv_frame, lab_frame, roi_y_top, roi_y_bot,
+                          colors=("orange", "white"), offset=(0, 0), full_shape=None):
         b_ch, g_ch, r_ch = cv2.split(bgr_frame)
 
-        ob = self.settings["orange"]
-        hsv_orange = cv2.inRange(
-            hsv_frame,
-            np.array([ob["h_min"], ob["s_min"], ob["v_min"]], dtype=np.uint8),
-            np.array([ob["h_max"], ob["s_max"], ob["v_max"]], dtype=np.uint8)
-        )
-        lab_orange = cv2.inRange(
-            lab_frame,
-            np.array([70, 138, 142], dtype=np.uint8),
-            np.array([255, 255, 255], dtype=np.uint8)
-        )
-        # Saturating uint8 subtraction: negative differences clamp to 0, so
-        # "r - g >= 15" etc. can be evaluated without int16 copies.
-        rgb_orange = cv2.bitwise_and(
-            cv2.compare(cv2.subtract(r_ch, g_ch), 15, cv2.CMP_GE),
-            cv2.compare(cv2.subtract(g_ch, b_ch), 11, cv2.CMP_GE)
-        )
-
-        orange_mask = cv2.bitwise_and(cv2.bitwise_or(hsv_orange, lab_orange), rgb_orange)
-
-        # Loose orange: shadow side / dim light / highlight edge of the ball
-        orange_loose = cv2.bitwise_and(
-            cv2.inRange(hsv_frame, np.array([0, 60, 40], np.uint8), np.array([30, 255, 255], np.uint8)),
-            cv2.compare(cv2.subtract(r_ch, b_ch), 35, cv2.CMP_GE)
-        )
-        orange_mask = self._grow_from_seeds(orange_mask, orange_loose)
-
-        wb = self.settings["white"]
-        # White brightness limits follow the scene's white level, so the
-        # same setting works in bright and dim light (see _white_level)
+        # Scene brightness factor (1.0 = bright, down to 0.55 = dim): the
+        # brightness limits of both ball colours follow it (see _white_level)
         k = self._white_level(hsv_frame)
-        v_min = int(round(wb["v_min"] * k))
-        hsv_white = cv2.inRange(
-            hsv_frame,
-            np.array([wb["h_min"], wb["s_min"], v_min], dtype=np.uint8),
-            np.array([wb["h_max"], wb["s_max"], wb["v_max"]], dtype=np.uint8)
-        )
-        lab_neutral_white = cv2.inRange(
-            lab_frame,
-            np.array([int(round(136 * k)), 116, 115], dtype=np.uint8),
-            np.array([255, 139, 140], dtype=np.uint8)
-        )
-        max_rgb = cv2.max(cv2.max(r_ch, g_ch), b_ch)
-        min_rgb = cv2.min(cv2.min(r_ch, g_ch), b_ch)
-        neutral_bgr = cv2.bitwise_and(
-            cv2.compare(cv2.subtract(max_rgb, min_rgb), 35, cv2.CMP_LE),
-            cv2.compare(cv2.subtract(r_ch, b_ch), 22, cv2.CMP_LE)
-        )
 
-        white_mask = cv2.bitwise_and(hsv_white, lab_neutral_white)
-        white_mask = cv2.bitwise_and(white_mask, neutral_bgr)
+        if "orange" in colors:
+            ob = self.settings["orange"]
+            # Saved sliders, but never stricter than what an orange ball still
+            # shows in dim/cool light (lower saturation and brightness, hue
+            # drifting towards yellow)
+            hsv_orange = cv2.inRange(
+                hsv_frame,
+                np.array([ob["h_min"], min(int(ob["s_min"]), self.ORANGE_YELLOW["s_cap"]),
+                          int(round(min(int(ob["v_min"]), 90) * k))], dtype=np.uint8),
+                np.array([max(int(ob["h_max"]), 26), ob["s_max"], ob["v_max"]], dtype=np.uint8)
+            )
+            # Yellow-orange: on this camera the ball often looks warm yellow /
+            # bright yellow-orange (hue up to ~34). Only accepted when strongly
+            # saturated, so a white ball under warm light (pale, low
+            # saturation) or the grey/brown floor never counts as orange.
+            yo = self.ORANGE_YELLOW
+            hsv_orange = cv2.bitwise_or(hsv_orange, cv2.inRange(
+                hsv_frame,
+                np.array([max(int(ob["h_max"]), 26), yo["s_min"], int(round(yo["v_min"] * k))], np.uint8),
+                np.array([yo["h_max"], 255, 255], np.uint8)
+            ))
+            lab_orange = self._lab_orange(lab_frame, min_l=int(round(55 * k)), min_chroma=16)
 
-        # Loose white: the ball's shaded half is grey, not white
-        white_loose = cv2.bitwise_and(
-            cv2.inRange(hsv_frame, np.array([0, 0, int(round(110 * k))], np.uint8),
-                        np.array([179, 90, 255], np.uint8)),
-            cv2.compare(cv2.subtract(max_rgb, min_rgb), 50, cv2.CMP_LE)
-        )
-        white_mask = self._grow_from_seeds(white_mask, white_loose)
+            # RGB check relative to the pixel's own brightness: red clearly above
+            # blue, green between them. Fixed differences (r-g >= 15) failed in
+            # dim light where every difference shrinks.
+            r_scaled = cv2.convertScaleAbs(r_ch, alpha=0.25)
+            rgb_orange = cv2.bitwise_and(
+                cv2.compare(cv2.subtract(r_ch, b_ch), cv2.max(r_scaled, 22), cv2.CMP_GE),
+                cv2.bitwise_and(
+                    cv2.compare(cv2.subtract(r_ch, g_ch), cv2.max(cv2.convertScaleAbs(r_ch, alpha=0.04), 5),
+                                cv2.CMP_GE),
+                    cv2.compare(g_ch, b_ch, cv2.CMP_GE)
+                )
+            )
+
+            orange_mask = cv2.bitwise_and(cv2.bitwise_or(hsv_orange, lab_orange), rgb_orange)
+
+            # Loose orange: shadow side / dim light / highlight edge of the ball
+            orange_loose = cv2.bitwise_and(
+                cv2.inRange(hsv_frame, np.array([self.ORANGE_YELLOW["loose_h_min"], self.ORANGE_YELLOW["loose_s_min"],
+                                                  int(round(40 * k))], np.uint8),
+                            np.array([self.ORANGE_YELLOW["h_max"] + 2, 255, 255], np.uint8)),
+                cv2.compare(cv2.subtract(r_ch, b_ch), cv2.max(cv2.convertScaleAbs(r_ch, alpha=0.20), 20),
+                            cv2.CMP_GE)
+            )
+            orange_mask = self._grow_from_seeds(orange_mask, orange_loose)
+
+        else:
+            orange_mask = np.zeros(bgr_frame.shape[:2], np.uint8)
+
+        if "white" in colors:
+            wb = self.settings["white"]
+            # White brightness limits follow the scene's white level, so the
+            # same setting works in bright and dim light (see _white_level)
+            v_min = int(round(wb["v_min"] * k))
+            hsv_white = cv2.inRange(
+                hsv_frame,
+                np.array([wb["h_min"], wb["s_min"], v_min], dtype=np.uint8),
+                np.array([wb["h_max"], wb["s_max"], wb["v_max"]], dtype=np.uint8)
+            )
+            lab_neutral_white = cv2.inRange(
+                lab_frame,
+                np.array([int(round(136 * k)), 116, 115], dtype=np.uint8),
+                np.array([255, 139, 140], dtype=np.uint8)
+            )
+            max_rgb = cv2.max(cv2.max(r_ch, g_ch), b_ch)
+            min_rgb = cv2.min(cv2.min(r_ch, g_ch), b_ch)
+            neutral_bgr = cv2.bitwise_and(
+                cv2.compare(cv2.subtract(max_rgb, min_rgb), 35, cv2.CMP_LE),
+                cv2.compare(cv2.subtract(r_ch, b_ch), 22, cv2.CMP_LE)
+            )
+
+            white_mask = cv2.bitwise_and(hsv_white, lab_neutral_white)
+            white_mask = cv2.bitwise_and(white_mask, neutral_bgr)
+
+            # Loose white: the ball's shaded half is grey, not white
+            white_loose = cv2.bitwise_and(
+                cv2.inRange(hsv_frame, np.array([0, 0, int(round(110 * k))], np.uint8),
+                            np.array([179, 90, 255], np.uint8)),
+                cv2.compare(cv2.subtract(max_rgb, min_rgb), 50, cv2.CMP_LE)
+            )
+            white_mask = self._grow_from_seeds(white_mask, white_loose)
+
+        else:
+            white_mask = np.zeros(bgr_frame.shape[:2], np.uint8)
+
+        # Only inside the arena: the floor around it (wood is orange-brown,
+        # tiles and walls are white-ish) is not searched at all
+        region = self._arena_region(full_shape or orange_mask.shape)
+        if region is not None:
+            inside, band = region
+            if full_shape is not None:            # working on a crop of the frame
+                ox, oy = offset
+                mh, mw = orange_mask.shape[:2]
+                inside = inside[oy:oy + mh, ox:ox + mw]
+                band = band[oy:oy + mh, ox:ox + mw]
+            for m in self._active(orange_mask, white_mask, colors):
+                cv2.bitwise_and(m, inside, dst=m)
+                self._drop_edge_slivers(m, band)
 
         if roi_y_top > 0:
             orange_mask[:roi_y_top, :] = 0
@@ -544,16 +756,47 @@ class BallDetector:
             orange_mask[roi_y_bot:, :] = 0
             white_mask[roi_y_bot:, :] = 0
 
-        for mask in (orange_mask, white_mask):
+        for mask in self._active(orange_mask, white_mask, colors):
             cv2.morphologyEx(mask, cv2.MORPH_OPEN, self._k_ell2, dst=mask, iterations=1)
             cv2.morphologyEx(mask, cv2.MORPH_CLOSE, self._k_ell3, dst=mask, iterations=1)
 
         # Orange: fill holes (a white highlight punches a hole in the ball)
-        contours, _ = cv2.findContours(orange_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        cv2.drawContours(orange_mask, contours, -1, 255, thickness=cv2.FILLED)
-        self._fill_white_holes(white_mask)
+        h_m, w_m = orange_mask.shape[:2]
+        if "orange" in colors:
+            self._fill_small_holes(orange_mask, max(60.0, 0.004 * h_m * w_m))
+        if "white" in colors:
+            self._fill_white_holes(white_mask)
 
         return orange_mask, white_mask
+
+    @staticmethod
+    def _active(orange_mask, white_mask, colors):
+        return [m for c, m in (("orange", orange_mask), ("white", white_mask)) if c in colors]
+
+    @staticmethod
+    def _lab_orange(lab_frame, min_l=55, min_chroma=16):
+        """Orange by the *direction* of the colour in LAB (between red and
+        yellow, ~35-85 deg), not by fixed a/b limits. Brightness and the
+        light's strength change how strong the colour is, but much less which
+        way it points, so this holds in dim, bright and slightly tinted light."""
+        a = lab_frame[:, :, 1].astype(np.int16) - 128
+        b = lab_frame[:, :, 2].astype(np.int16) - 128
+        ok = (a > 0) & (b > 0)
+        ok &= (b * 10 >= a * 7)            # angle >= ~35 deg (not red/pink)
+        ok &= (b <= a * 11)                # angle <= ~85 deg (not pure yellow)
+        ok &= (a * a + b * b) >= (min_chroma * min_chroma)
+        ok &= lab_frame[:, :, 0] >= min_l
+        return ok.astype(np.uint8) * 255
+
+    # Yellow end of "orange" (OpenCV hue 0-179): the ball looks warm yellow /
+    # bright yellow-orange on this camera. Needs strong saturation.
+    # The ball measured on this camera: hue 15-27, saturation 185-232 (lit
+    # and shadow side). Skin is hue 4-8, saturation ~100-125: kept out by
+    # the hue/saturation floors so a hand (or wood) doesn't merge with it.
+    ORANGE_YELLOW = {"h_max": 34, "s_min": 120, "v_min": 110,
+                     "s_cap": 140,        # strict mask never needs more saturation than this
+                     "loose_h_min": 9,    # loose (shadow-side) orange: hue from here
+                     "loose_s_min": 120}  # ...and at least this saturated
 
     WHITE_LEVEL_FULL = 240.0  # white level the WHITE sliders are set for
     WHITE_LEVEL_MIN_K = 0.55  # never scale the white limits below this
@@ -720,6 +963,63 @@ class BallDetector:
             "corners": [[int(round(pt[0])), int(round(pt[1]))] for pt in chosen]
         }
 
+    def _robot_clipped_ball(self, cnt, mask, radius_ok):
+        """A ball touching the robot loses the part that overlaps the robot's
+        outline and becomes a half-moon. Fit a circle to the part of its
+        outline that is NOT along the robot edge; (cx, cy, r) or None."""
+        edge = getattr(self, "_robot_edge", None)
+        if edge is None:
+            return None
+        h, w = mask.shape[:2]
+        pts = cnt.reshape(-1, 2)
+        xs = np.clip(pts[:, 0], 0, w - 1)
+        ys = np.clip(pts[:, 1], 0, h - 1)
+        on_robot = edge[ys, xs] > 0
+        if not on_robot.any():
+            return None                      # not touching the robot: not this case
+        free = pts[~on_robot].astype(np.float64)
+        if len(free) < 6:
+            return None
+        # Least-squares circle (x^2 + y^2 + a x + b y + c = 0)
+        A = np.column_stack([free[:, 0], free[:, 1], np.ones(len(free))])
+        rhs = -(free[:, 0] ** 2 + free[:, 1] ** 2)
+        try:
+            (a, b, c), *_ = np.linalg.lstsq(A, rhs, rcond=None)
+        except np.linalg.LinAlgError:
+            return None
+        cx, cy = -a / 2.0, -b / 2.0
+        r2 = cx * cx + cy * cy - c
+        if r2 <= 1.0:
+            return None
+        r = math.sqrt(r2)
+        if not radius_ok(r):
+            return None
+        resid = np.abs(np.hypot(free[:, 0] - cx, free[:, 1] - cy) - r)
+        if float(np.sqrt(np.mean(resid ** 2))) > max(0.8, 0.12 * r):
+            return None                      # the free outline isn't an arc
+        # The arc must cover a good part of the circle (not a straight edge)
+        ang = np.arctan2(free[:, 1] - cy, free[:, 0] - cx)
+        bins = np.unique(((ang + math.pi) / (2 * math.pi) * 12).astype(int) % 12)
+        if len(bins) < 5:
+            return None
+        # What is visible of the disk (off the robot) must be filled
+        x1, y1 = max(0, int(cx - r)), max(0, int(cy - r))
+        x2, y2 = min(w, int(cx + r) + 1), min(h, int(cy + r) + 1)
+        if x2 <= x1 + 2 or y2 <= y1 + 2:
+            return None
+        yy, xx = np.ogrid[y1:y2, x1:x2]
+        disk = ((xx - cx) ** 2 + (yy - cy) ** 2 <= (r * 0.9) ** 2) & (edge[y1:y2, x1:x2] == 0)
+        n = int(np.count_nonzero(disk))
+        if n < 6:
+            return None
+        if np.count_nonzero(mask[y1:y2, x1:x2][disk]) / float(n) < 0.80:
+            return None
+        # At least ~40% of the ball must be visible
+        full = math.pi * (r * 0.9) ** 2
+        if n < 0.40 * full:
+            return None
+        return float(cx), float(cy), float(r)
+
     def _ball_contrast_ok(self, cx, cy, radius, mask, l_chan, lab_frame, color_name, ring_bg_only=False):
         """
         The ball must stand out from its immediate surroundings: brighter for
@@ -741,6 +1041,11 @@ class BallDetector:
         outer_ring = (d2 >= (radius * 1.12) ** 2) & (d2 <= (radius + pad) ** 2)
         if ring_bg_only:
             outer_ring &= mask[ry1:ry2, rx1:rx2] == 0
+        robot_edge = getattr(self, "_robot_edge", None)
+        if robot_edge is not None and robot_edge.shape[:2] == (h, w):
+            off_robot = robot_edge[ry1:ry2, rx1:rx2] == 0
+            outer_ring &= off_robot
+            inner_disk &= off_robot
 
         if np.count_nonzero(inner_disk) < 3 or np.count_nonzero(outer_ring) < 5:
             return False
@@ -778,7 +1083,9 @@ class BallDetector:
             ref_r = r_max
 
         k = max(3, int(round(ref_r * 0.9)) | 1)
-        local_max = cv2.dilate(dist, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+        # Square window: OpenCV dilates with a rectangle far faster than with
+        # an ellipse, and the suppression below spaces the peaks out anyway
+        local_max = cv2.dilate(dist, cv2.getStructuringElement(cv2.MORPH_RECT, (k, k)))
         peak_mask = (dist >= local_max - 1e-3) & (dist >= max(min_r, 0.62 * ref_r))
         ys, xs = np.nonzero(peak_mask)
         if xs.size < 2:
@@ -800,6 +1107,70 @@ class BallDetector:
             return []
         return [(px + bx - 1, py + by - 1, pr) for px, py, pr in circles]
 
+    def _ball_attached_to_blob(self, cnt, mask, l_chan, lab_frame, color_name,
+                               min_r, radius_ok, w, h):
+        """The ball inside a ragged blob (ball + the white strip / paper it touches):
+        the largest disk that fits in the blob, if it is a clean, well-bounded disk."""
+        bx, by, bw, bh = cv2.boundingRect(cnt)
+        blob = np.zeros((bh + 2, bw + 2), dtype=np.uint8)
+        cv2.drawContours(blob, [cnt], -1, 255, thickness=cv2.FILLED, offset=(1 - bx, 1 - by))
+        dist = cv2.distanceTransform(blob, cv2.DIST_L2, 5)
+        r = float(dist.max())
+        if r < max(min_r, 6.0) or not radius_ok(r):
+            return None
+        py, px = np.unravel_index(int(dist.argmax()), dist.shape)
+        cx, cy = float(px + bx - 1), float(py + by - 1)
+        # The disk must be (nearly) all inside the mask and a real share of the blob
+        if math.pi * r * r < 0.04 * cv2.contourArea(cnt):
+            return None
+        # A ball stands out of what it touches: a good part of its outline must
+        # border non-white (a disk deep inside white paper or a plastic bag doesn't)
+        ang = np.linspace(0.0, 2.0 * math.pi, 48, endpoint=False)
+        rr = r + max(3.0, 0.12 * r)
+        rx = np.clip(np.round(cx + rr * np.cos(ang)).astype(int), 0, w - 1)
+        ry = np.clip(np.round(cy + rr * np.sin(ang)).astype(int), 0, h - 1)
+        if np.count_nonzero(mask[ry, rx] == 0) < 0.35 * len(ang):
+            return None
+        if not self._ball_contrast_ok(cx, cy, r, mask, l_chan, lab_frame, color_name, ring_bg_only=True):
+            return None
+        return cx, cy, r
+
+    TRIM_WORK_PX = 28   # blobs are trimmed at about this size (cheap, same result)
+
+    def _trim_ball_blob(self, cnt, shape):
+        """Open (erode then dilate) one blob with a disk ~1/3 of its size:
+        thin attachments disappear, the round body survives. Returns the
+        biggest remaining contour (full-frame coords) or None.
+        Done on a copy shrunk to ~TRIM_WORK_PX: a full-size kernel on every
+        odd-shaped blob (floor, wood) cost ~90 ms a frame."""
+        x, y, bw, bh = cv2.boundingRect(cnt)
+        if min(bw, bh) < 10:
+            return None                        # too small to trim safely
+        if not (0.5 <= bw / float(bh) <= 2.0):
+            return None                        # a long strip, not a ball with a bump
+        area = cv2.contourArea(cnt)
+        hull_area = cv2.contourArea(cv2.convexHull(cnt))
+        if hull_area <= 0 or area / hull_area < 0.6:
+            return None                        # very ragged: not one ball
+        f = min(1.0, self.TRIM_WORK_PX / float(min(bw, bh)))
+        pad = 2
+        lw, lh = int(round(bw * f)) + 2 * pad, int(round(bh * f)) + 2 * pad
+        local = np.zeros((lh, lw), np.uint8)
+        pts = ((cnt.reshape(-1, 2).astype(np.float32) - (x, y)) * f + pad).round().astype(np.int32)
+        cv2.fillPoly(local, [pts], 255)
+        k = max(3, int(min(bw, bh) * f * 0.33)) | 1
+        kern = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
+        opened = cv2.morphologyEx(local, cv2.MORPH_OPEN, kern)
+        cnts, _ = cv2.findContours(opened, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+        if not cnts:
+            return None
+        best = max(cnts, key=cv2.contourArea)
+        # Must keep most of the blob: trimming may only remove attachments
+        if cv2.contourArea(best) < 0.6 * cv2.contourArea(pts.reshape(-1, 1, 2)):
+            return None
+        back = (best.reshape(-1, 2).astype(np.float32) - pad) / f + (x, y)
+        return back.round().astype(np.int32).reshape(-1, 1, 2)
+
     def _find_balls_in_mask(self, mask, l_chan, lab_frame, color_name, frame_shape, res_scale=1.0):
         h, w = frame_shape[:2]
         # A ball 6 px in radius (~110 px area) must always be possible: a
@@ -817,7 +1188,7 @@ class BallDetector:
         r_lo, r_hi = 0.45, 1.70
         if self._last_marker_px is not None:
             expected_r_px = self._last_marker_px * self.robot_geometry["ball_radius_ratio"]
-            r_lo, r_hi = 0.45, 1.90   # perspective: far/near side of the view
+            r_lo, r_hi = 0.45, 2.30   # perspective: far/near side of the view
         if expected_r_px is not None:
             # The fixed min_area setting would reject a far-away ball; derive
             # the limit from the expected size instead.
@@ -850,6 +1221,7 @@ class BallDetector:
 
         found = []
         split_queue = []
+        attached_queue = []
         for cnt in contours:
             raw_area = cv2.contourArea(cnt)
             if raw_area < min_area:
@@ -877,6 +1249,31 @@ class BallDetector:
             disk_fill = raw_area / max(1.0, math.pi * enc_r * enc_r)
             round_enough = raw_circ >= min_circ or (enc_r < 14 and disk_fill >= 0.58)
             if not round_enough or solidity < min_solid or aspect < 0.70 or aspect > 1.42:
+                # A ball with a thin bump or tail attached (its own shadow,
+                # the fringe of a white letter it touches) fails roundness.
+                # Shave off thin parts at the ball's own scale and test again.
+                trimmed = self._trim_ball_blob(cnt, mask.shape)
+                if trimmed is not None:
+                    t_area = cv2.contourArea(trimmed)
+                    t_perim = cv2.arcLength(trimmed, True)
+                    t_hull = cv2.contourArea(cv2.convexHull(trimmed))
+                    _, _, tbw, tbh = cv2.boundingRect(trimmed)
+                    if t_area >= min_area and t_perim > 0 and t_hull > 0 and tbh > 0:
+                        t_circ = (4.0 * math.pi * t_area) / (t_perim * t_perim)
+                        t_solid = t_area / t_hull
+                        t_aspect = tbw / float(tbh)
+                        if (t_circ >= min_circ and t_solid >= min_solid
+                                and 0.70 <= t_aspect <= 1.42):
+                            cnt, raw_area, raw_circ, solidity = trimmed, t_area, t_circ, t_solid
+                            aspect = t_aspect
+                            round_enough = True
+            if not round_enough or solidity < min_solid or aspect < 0.70 or aspect > 1.42:
+                clipped = self._robot_clipped_ball(cnt, mask, radius_ok)
+                if clipped is not None:
+                    cx, cy, r = clipped
+                    if self._ball_contrast_ok(cx, cy, r, mask, l_chan, lab_frame, color_name):
+                        found.append(make_det(cx, cy, r, math.pi * r * r, 1.0, 1.0))
+                    continue
                 # Possibly several touching balls: try to split it below.
                 # A cluster of balls is still fairly compact and convex; long
                 # strips (mat border, tape, shadows) are skipped cheaply here.
@@ -891,6 +1288,11 @@ class BallDetector:
                     and (expected_r_px is None or short_side <= expected_r_px * 2.8)
                 ):
                     split_queue.append(cnt)
+                elif raw_area >= min_area * 1.6:
+                    # A ball touching a bigger white thing (mat border, paper)
+                    # merges into a ragged blob: its largest inscribed disk is
+                    # still the ball
+                    attached_queue.append(cnt)
                 continue
 
             (cx, cy), radius = cv2.minEnclosingCircle(cnt)
@@ -940,6 +1342,14 @@ class BallDetector:
                 if not self._ball_contrast_ok(cx, cy, r, mask, l_chan, lab_frame, color_name, ring_bg_only=True):
                     continue
                 found.append(make_det(cx, cy, r, piece_area, 1.0, 1.0))
+
+        for cnt in attached_queue:
+            circ = self._ball_attached_to_blob(cnt, mask, l_chan, lab_frame, color_name,
+                                               min_r, radius_ok, w, h)
+            if circ is not None:
+                cx, cy, r = circ
+                if all(math.hypot(cx - f["x"], cy - f["y"]) > r for f in found):
+                    found.append(make_det(cx, cy, r, math.pi * r * r, 1.0, 1.0))
 
         found.sort(key=lambda item: item["area"], reverse=True)
         return found
@@ -1100,8 +1510,12 @@ class BallDetector:
             self._tracks = []
         self._zones_checked_at = -1000
 
+    def enable_start_zone(self):
+        """Look for the START zone again (used once, for the start check)."""
+        self.start_zone_enabled = True
+
     def disable_start_zone(self):
-        """Stop looking for the START zone (stays off until restart)."""
+        """Stop looking for the START zone again."""
         self.start_zone_enabled = False
 
     def _wants(self, name):
@@ -1139,6 +1553,25 @@ class BallDetector:
             z["slots"] = {1: at(0.30, 0.32), 2: at(0.70, 0.32), 3: at(0.30, 0.68), 4: at(0.70, 0.68)}
         return z
 
+    def _ball_roi(self, w, h):
+        """(x1, y1, x2, y2) to search for balls in, or None for the whole
+        picture. Only in task mode with the pickup zone known: balls are then
+        only accepted in/around it (see the pickup gate). Generous padding so
+        a ball on the zone edge and the ring around it are fully inside."""
+        if self.focus is None or "pickup" not in self.focus or self._last_pickup is None:
+            return None
+        q = self._zone_quad(self._last_pickup)
+        c = q.mean(axis=0)
+        q = c + (q - c) * 1.45
+        x1, y1 = q.min(axis=0)
+        x2, y2 = q.max(axis=0)
+        pad = 0.15 * max(x2 - x1, y2 - y1) + 24
+        x1, y1 = int(max(0, x1 - pad)), int(max(0, y1 - pad))
+        x2, y2 = int(min(w, x2 + pad)), int(min(h, y2 + pad))
+        if x2 - x1 < 32 or y2 - y1 < 32 or (x2 - x1) * (y2 - y1) > 0.7 * w * h:
+            return None                       # tiny or most of the picture anyway
+        return x1, y1, x2, y2
+
     @staticmethod
     def _zone_quad(zone):
         if zone.get("quad") is not None:
@@ -1151,10 +1584,20 @@ class BallDetector:
         if not kinds:
             return {}
         raw_lab = cv2.cvtColor(frame, cv2.COLOR_BGR2LAB)  # no CLAHE: keeps true colours
+        last = {"pickup": self._last_pickup, "dropoff": self._last_dropoff, "start": self._last_start}
+
+        def rank(z):
+            # Closest to where this zone was last seen wins (zones don't
+            # move); then the one with the most label letters
+            prev = last.get(z["kind"])
+            (zx, zy), _, _ = z["rect"]
+            d = 0.0 if prev is None else math.hypot(zx - prev["x"], zy - prev["y"])
+            return (d, -z["letters"])
+
         found = {}
         for z in zone_text.find_text_zones(raw_lab, robot_mask, kinds=tuple(kinds)):
             k = z["kind"]
-            if k not in found or z["letters"] > found[k]["letters"]:
+            if k not in found or rank(z) < rank(found[k]):
                 found[k] = z
         out = {}
         for k, z in found.items():
@@ -1243,13 +1686,38 @@ class BallDetector:
             blur_k += 1
         blur_k = max(1, min(9, blur_k))
 
-        blurred, hsv, lab = self._prepare_color_spaces(self._white_balance(frame), blur_k)
-        l_chan = lab[:, :, 0]
-
         self._frame_idx += 1
         self._apply_focus()
+        colors = self._wanted_ball_colors()
 
-        robot = self._detect_aruco_robot(full_gray, scale_to_proc=scale)
+        # Ball colour work (white balance, CLAHE, blur, HSV/LAB, masks) is
+        # the heaviest part of a frame: only done while balls are wanted.
+        # While looking for a zone or the robot nothing of it runs.
+        # Task mode with a known pickup zone: balls are only accepted in and
+        # around it, so the colour work is done on that part of the picture
+        # only (often a quarter of it or less).
+        crop = self._ball_roi(w, h) if colors else None
+        if colors:
+            balanced = self._white_balance(frame)    # gains measured on the whole view
+            if crop is not None:
+                cx1, cy1, cx2, cy2 = crop
+                balanced = balanced[cy1:cy2, cx1:cx2]
+            blurred, hsv, lab_c = self._prepare_color_spaces(balanced, blur_k)
+            if crop is None:
+                lab = lab_c
+            else:
+                # Full-size LAB for the ball checks (they work in frame coords);
+                # outside the crop nothing is ever looked at
+                lab = np.zeros((h, w, 3), np.uint8)
+                lab[cy1:cy2, cx1:cx2] = lab_c
+            l_chan = lab[:, :, 0]
+        else:
+            blurred = hsv = lab = lab_c = l_chan = None
+
+        if self.settings.get("camera_mode") == "phone":
+            robot = None          # camera rides on the robot: it never sees its own marker
+        else:
+            robot = self._detect_aruco_robot(full_gray, scale_to_proc=scale)
         robot_mask = self._robot_body_mask(robot, frame.shape)
         if robot is not None:
             gx, gy = self.robot_to_image(
@@ -1257,19 +1725,54 @@ class BallDetector:
             )
             robot["grasp_x"] = round(gx, 1)
             robot["grasp_y"] = round(gy, 1)
-            self._last_marker_px = float(robot["marker_px"])
+            # Expected ball size: use the marker's LONGEST side. marker_px is
+            # its front-to-back length, which a tilted camera squashes (seen:
+            # 70 px vs 95 px across), making real balls look "too big".
+            q = np.asarray(robot["corners"], np.float32)
+            side = max(float(np.linalg.norm(q[i] - q[(i + 1) % 4])) for i in range(4))
+            self._last_marker_px = max(float(robot["marker_px"]), side)
             self._marker_px_age = 0
         elif self._last_marker_px is not None:
             self._marker_px_age += 1
             if self._marker_px_age > 45:
                 self._last_marker_px = None
 
-        orange_mask, white_mask = self._build_ball_masks(
-            blurred, hsv, lab, roi_y_top, roi_y_bot
-        )
-        if robot_mask is not None:
-            cv2.subtract(orange_mask, robot_mask, dst=orange_mask)
-            cv2.subtract(white_mask, robot_mask, dst=white_mask)
+        if colors and crop is not None:
+            cx1, cy1, cx2, cy2 = crop
+            om, wm = self._build_ball_masks(
+                blurred, hsv, lab_c, 0, cy2 - cy1, colors, offset=(cx1, cy1), full_shape=(h, w)
+            )
+            orange_mask = np.zeros((h, w), np.uint8)
+            white_mask = np.zeros((h, w), np.uint8)
+            orange_mask[cy1:cy2, cx1:cx2] = om
+            white_mask[cy1:cy2, cx1:cx2] = wm
+        elif colors:
+            orange_mask, white_mask = self._build_ball_masks(
+                blurred, hsv, lab, roi_y_top, roi_y_bot, colors
+            )
+        else:
+            orange_mask = np.zeros((h, w), np.uint8)
+            white_mask = np.zeros((h, w), np.uint8)
+        # In phone-camera mode the ArUco marker/body outline is not visible.
+        # Use the calibrated fixed idle-arm polygon as an additional
+        # occluder, while retaining the existing robot-body mask in birdseye.
+        occlusion_mask = robot_mask
+        if self.settings.get("camera_mode") == "phone":
+            arm_mask = self._phone_arm_mask(frame.shape)
+            if arm_mask is not None:
+                if occlusion_mask is None:
+                    occlusion_mask = arm_mask
+                else:
+                    occlusion_mask = cv2.bitwise_or(occlusion_mask, arm_mask)
+
+        if occlusion_mask is not None:
+            cv2.subtract(orange_mask, occlusion_mask, dst=orange_mask)
+            cv2.subtract(white_mask, occlusion_mask, dst=white_mask)
+            # Slightly grown copy: a ball touching the chassis or fixed arm
+            # is cut along this edge, not along the ball's own outline.
+            self._robot_edge = cv2.dilate(occlusion_mask, self._k_ell3, iterations=1)
+        else:
+            self._robot_edge = None
 
         want_start = self._wants("start")
         want_pickup = self._wants("pickup")
@@ -1314,6 +1817,23 @@ class BallDetector:
             start_zone = text_found.get("start")
             pickup = text_found.get("pickup")
             dropoff = text_found.get("dropoff")
+            for kind, z in (("start", start_zone), ("pickup", pickup), ("dropoff", dropoff)):
+                self._note_text_zone(kind, z)
+
+            # 3) No label read for a zone: place it from the arena outline
+            #    and the known mat layout (see _update_layout). A label
+            #    read now or a moment ago still wins over the estimate.
+            layout = self.latest_layout
+            if layout is not None:
+                def from_layout(kind, found, last, misses):
+                    if found is not None:
+                        return found
+                    if last is not None and last.get("source") == "text" and misses < 3:
+                        return None           # let _hold_zones keep the read label a little longer
+                    return layout.get(kind)
+                start_zone = from_layout("start", start_zone, self._last_start, self._start_miss_count)
+                pickup = from_layout("pickup", pickup, self._last_pickup, self._pickup_miss_count)
+                dropoff = from_layout("dropoff", dropoff, self._last_dropoff, self._dropoff_miss_count)
 
             # Average out frame-to-frame jitter of a zone that hasn't moved
             start_zone = self._smooth_zone(start_zone, self._last_start)
@@ -1346,6 +1866,11 @@ class BallDetector:
         self.latest_dropoff = dropoff
 
         self.latest_robot = robot
+        if self.settings.get("arena_lines") and self.settings.get("camera_mode") != "phone":
+            self._update_arena(frame, robot, robot_mask)
+        else:
+            self.latest_arena = None
+            self.latest_layout = None
 
         for zone in (start_zone, pickup, dropoff):
             if zone is not None and zone.get("text_mask") is not None:
@@ -1361,21 +1886,21 @@ class BallDetector:
 
         # Task focus: only the ball colour(s) needed, and (when asked) only
         # inside the pickup zone - nothing random elsewhere in the picture
-        colors = self._wanted_ball_colors()
-        if "orange" not in colors:
-            orange_mask[:] = 0
-        if "white" not in colors:
-            white_mask[:] = 0
         # Pickup-zone limit is applied to ball *centres* (below), not to the
         # mask: clipping the mask cut balls on the zone edge into half-moons
         # that then failed the roundness test.
         pickup_gate = None
+        gate_margin = 0.0
         no_balls = False
         if self.focus is not None and colors and "pickup" in self.focus:
             if pickup is not None:
                 pq = self._zone_quad(pickup)
                 c = pq.mean(axis=0)
-                pickup_gate = (c + (pq - c) * 1.12).reshape(-1, 1, 2).astype(np.float32)
+                # An estimated (layout) outline can be a few cm off: allow more
+                grow = 1.12 if pickup.get("source") == "text" else 1.30
+                pickup_gate = (c + (pq - c) * grow).reshape(-1, 1, 2).astype(np.float32)
+                bw, bh = pickup["bbox"][2], pickup["bbox"][3]
+                gate_margin = 0.06 * max(bw, bh)
             elif "pickup_only" in self.focus:
                 no_balls = True
 
@@ -1389,33 +1914,584 @@ class BallDetector:
         if no_balls:
             raw_detections = []
         elif pickup_gate is not None:
+            # A ball lying ON the zone's edge has its centre just outside the
+            # outline: accept it when any part of it is over the zone
             raw_detections = [
                 d for d in raw_detections
-                if cv2.pointPolygonTest(pickup_gate, (float(d["x"]), float(d["y"])), False) >= 0
+                if cv2.pointPolygonTest(pickup_gate, (float(d["x"]), float(d["y"])), True)
+                >= -(float(d.get("radius", 0)) + gate_margin)
             ]
+
+        if self.settings.get("camera_mode") == "phone":
+            min_y = float(self.settings.get("phone_ball_min_y", 0.6)) * h
+            min_r = {"white": float(self.settings.get("phone_ball_min_radius", 28)),
+                     "orange": float(self.settings.get("phone_ball_min_radius_orange", 20))}
+            raw_detections = [d for d in raw_detections
+                              if d["y"] >= min_y and d.get("radius", 0) >= min_r.get(d["color"], 28)]
+            # The robot's own arm is not a ball: drop anything centred on it
+            arm = self._phone_arm_mask(frame.shape)
+            if arm is not None:
+                raw_detections = [d for d in raw_detections
+                                  if not arm[min(h - 1, max(0, int(d["y"]))), min(w - 1, max(0, int(d["x"])))]]
+            # Balls outside the arena are not looked for
+            if self.settings.get("ball_inside_only", True):
+                raw_detections = [d for d in raw_detections if self._ball_on_arena(frame, d, arm)]
 
         detections = self._stabilize_detections(raw_detections, frame.shape)
 
-        view = self.settings.get("view", "annotated")
-        if view == "orange":
-            canvas = cv2.bitwise_and(frame, frame, mask=orange_mask)
-        elif view == "white":
-            canvas = cv2.bitwise_and(frame, frame, mask=white_mask)
-        elif view == "masks":
-            combined = cv2.bitwise_or(orange_mask, white_mask)
-            canvas = cv2.cvtColor(combined, cv2.COLOR_GRAY2BGR)
+        if self.settings.get("line_detect", True):
+            self._detect_line(frame, detections)
         else:
-            canvas = frame.copy()
+            self.latest_line = None
+        if self.settings.get("arena_detect", True) and self.settings.get("camera_mode") == "phone":
+            self._detect_arena_side(frame)
+        else:
+            self.latest_arena_side = None
+
+        canvas = frame.copy()
 
         self._draw_overlay(
             canvas, detections, robot, start_zone, pickup, dropoff, roi_y_top, roi_y_bot
         )
         return canvas, detections
 
+    # ---------------- Green guide line ------------------------------------
+    LINE_NEAR_ROW = 0.85     # image row (fraction of height) the near offset is read at
+    LINE_FAR_ROW = 0.55      # ...and the look-ahead offset
+
+    def _detect_line(self, frame, detections):
+        """
+        Find the green guide line on the mat and describe where it is
+        relative to the camera, for line following / recording:
+          offset      -1..1, line position across the picture at the near row
+                      (0 = centred, + = line is to the right)
+          far_offset  same at the look-ahead row
+          angle_deg   line direction vs straight ahead (+ = leans right going away)
+        None when no line-shaped green blob is in view.
+        """
+        h, w = frame.shape[:2]
+        lb = self.settings["line"]
+        small_w = 320
+        k = small_w / float(w) if w > small_w else 1.0
+        small = cv2.resize(frame, (int(round(w * k)), int(round(h * k))),
+                           interpolation=cv2.INTER_AREA) if k != 1.0 else frame
+        sh, sw = small.shape[:2]
+        hsv = cv2.cvtColor(cv2.GaussianBlur(small, (5, 5), 0), cv2.COLOR_BGR2HSV)
+        mask = cv2.inRange(hsv, (lb["h_min"], lb["s_min"], lb["v_min"]),
+                           (lb["h_max"], lb["s_max"], lb["v_max"]))
+        # Balls are round blobs of similar colour: never count them as line
+        for d in detections:
+            cv2.circle(mask, (int(d["x"] * k), int(d["y"] * k)),
+                       int(d["radius"] * k * 1.4) + 2, 0, -1)
+        top = int(sh * max(0.0, min(0.75, float(self.settings.get("roi_top", 0.0)))))
+        if top:
+            mask[:top] = 0
+        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, self._k_ell2)
+        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE,
+                                cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 9)))
+        self._line_mask = mask
+
+        min_area = float(self.settings.get("line_min_area", 120)) * k * k
+        cnts, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        best = None
+        for c in cnts:
+            area = cv2.contourArea(c)
+            if area < min_area or len(c) < 5:
+                continue
+            (cx, cy), (rw, rh), _ = cv2.minAreaRect(c)
+            long_side, short_side = max(rw, rh), max(1.0, min(rw, rh))
+            if long_side / short_side < 2.5:       # a line is long and thin
+                continue
+            score = area * min(long_side / short_side, 8.0)
+            if best is None or score > best[0]:
+                best = (score, c, area)
+        if best is None:
+            self.latest_line = None
+            return
+        _, c, area = best
+        vx, vy, x0, y0 = [float(v) for v in cv2.fitLine(c, cv2.DIST_L2, 0, 0.01, 0.01).ravel()]
+        if abs(vy) < 0.26:                          # lying (nearly) flat across the view: not a guide
+            self.latest_line = None
+            return
+        if vy > 0:                                  # make it point away from the camera (up)
+            vx, vy = -vx, -vy
+
+        def x_at(row_frac):
+            y = row_frac * sh
+            return x0 + vx * (y - y0) / vy
+
+        near, far = x_at(self.LINE_NEAR_ROW), x_at(self.LINE_FAR_ROW)
+        half = sw / 2.0
+        y_top, y_bot = float(c[:, 0, 1].min()), float(c[:, 0, 1].max())
+        self.latest_line = {
+            "offset": round(max(-1.5, min(1.5, (near - half) / half)), 3),
+            "far_offset": round(max(-1.5, min(1.5, (far - half) / half)), 3),
+            "angle_deg": round(math.degrees(math.atan2(vx, -vy)), 1),
+            "area_frac": round(area / float(sw * sh), 4),
+            "p_top": [round(x_at(y_top / sh) / k), round(y_top / k)],
+            "p_bot": [round(x_at(y_bot / sh) / k), round(y_bot / k)],
+            "ts": time.time(),
+        }
+
+    # ---------------- Which side ahead is arena (phone camera) -------------
+    ARENA_BAND = (0.38, 0.72)   # rows looked at: ahead of the robot, above the arm
+    MAT_SAMPLES_MAX = 6000
+    MAT_RELEARN_EVERY = 1500    # new beside-the-line samples between automatic re-learns
+
+    def _mat_mask(self, hsv):
+        mb = self.settings["arena_mat"]
+        return cv2.inRange(hsv, (mb["h_min"], mb["s_min"], mb["v_min"]),
+                           (mb["h_max"], mb["s_max"], mb["v_max"]))
+
+    def _arena_surface_mask(self, hsv):
+        """Everything that is arena surface (inside only): mat, green line and
+        the printed zones. Outside floors are never described."""
+        m = self._mat_mask(hsv)
+        for key in ("line", "pickup", "dropoff", "start_zone"):
+            b = self.settings[key]
+            m |= cv2.inRange(hsv, (b["h_min"], b["s_min"], b["v_min"]), (b["h_max"], b["s_max"], b["v_max"]))
+        return m
+
+    def _ball_on_arena(self, frame, det, arm=None):
+        """Is the floor around / below this ball arena surface? Unknown (ring off
+        the picture or under the arm) counts as inside."""
+        h, w = frame.shape[:2]
+        x, y, r = float(det["x"]), float(det["y"]), max(4.0, float(det.get("radius", 10)))
+        reach = 1.8 * r + 3
+        x1, y1 = max(0, int(x - reach)), max(0, int(y - reach))
+        x2, y2 = min(w, int(x + reach) + 1), min(h, int(y + reach) + 1)
+        if x2 - x1 < 3 or y2 - y1 < 3:
+            return True
+        patch = cv2.GaussianBlur(frame[y1:y2, x1:x2], (5, 5), 0)
+        surf = self._arena_surface_mask(cv2.cvtColor(patch, cv2.COLOR_BGR2HSV))
+        total = inside = 0
+        for a in np.linspace(math.radians(20), math.radians(160), 15):    # below the ball
+            for k in (1.25, 1.5, 1.8):
+                px, py = int(x + k * r * math.cos(a)), int(y + k * r * math.sin(a))
+                if not (0 <= px < w and 0 <= py < h):
+                    continue
+                if arm is not None and arm[py, px]:
+                    continue
+                total += 1
+                inside += surf[py - y1, px - x1] > 0
+        if total < 10:
+            return True
+        return inside / float(total) >= float(self.settings.get("ball_inside_min_frac", 0.08))
+
+    def _detect_arena_side(self, frame):
+        """Share of mat (inside) in the left / centre / right thirds of the
+        band ahead. The green line counts as inside; white border, floor and
+        everything else as outside."""
+        h, w = frame.shape[:2]
+        k = 160.0 / w if w > 160 else 1.0
+        small = cv2.resize(frame, (int(round(w * k)), int(round(h * k))), interpolation=cv2.INTER_AREA)
+        sh, sw = small.shape[:2]
+        hsv = cv2.cvtColor(cv2.GaussianBlur(small, (3, 3), 0), cv2.COLOR_BGR2HSV)
+        lb = self.settings["line"]
+        inside = cv2.bitwise_or(self._mat_mask(hsv), cv2.inRange(
+            hsv, (lb["h_min"], lb["s_min"], lb["v_min"]), (lb["h_max"], lb["s_max"], lb["v_max"])))
+        y1, y2 = int(sh * self.ARENA_BAND[0]), int(sh * self.ARENA_BAND[1])
+        band = inside[y1:y2] > 0
+        thirds = np.array_split(band, 3, axis=1)
+        left, center, right = (round(float(t.mean()), 3) if t.size else 0.0 for t in thirds)
+        self.latest_arena_side = {"left": left, "center": center, "right": right, "ts": time.time()}
+
+        # Learn the mat colour only from what is surely inside: right beside the line
+        line = self.latest_line
+        if line is not None:
+            (bx, by), (tx, ty) = line["p_bot"], line["p_top"]
+            dx, dy = (tx - bx), (ty - by)
+            n = math.hypot(dx, dy)
+            if n > 20:
+                px, py = -dy / n, dx / n                 # perpendicular (unit)
+                pts = []
+                for t in np.linspace(0.1, 0.9, 12):
+                    cx, cy = bx + dx * t, by + dy * t
+                    for side in (-1, 1):
+                        for d in (14, 22):
+                            x, y = int((cx + side * px * d) * k), int((cy + side * py * d) * k)
+                            if 0 <= x < sw and 0 <= y < sh:
+                                pts.append(hsv[y, x])
+                if pts:
+                    self._mat_samples.extend(np.asarray(pts).tolist())
+                    del self._mat_samples[:-self.MAT_SAMPLES_MAX]
+                    self._mat_new += len(pts)
+                    # Keep the mat colour matched to the live camera / light:
+                    # re-learn from the inside samples now and then
+                    if self._mat_new >= self.MAT_RELEARN_EVERY:
+                        self._mat_new = 0
+                        rng, why = self.learned_mat_range()
+                        if rng is not None:
+                            self.settings["arena_mat"] = rng
+                            self.arena_mat_learned = (time.time(), why)
+
+    def learned_mat_range(self):
+        """HSV range of the mat from samples beside the line, or (None, reason)."""
+        if len(self._mat_samples) < 300:
+            return None, f"only {len(self._mat_samples)} mat samples - point the camera along the line for a few seconds"
+        a = np.asarray(self._mat_samples, np.float32)
+        lb = self.settings["line"]
+        # Leave out line, white border and glare that slipped into the samples
+        keep = ~((a[:, 0] >= lb["h_min"]) & (a[:, 0] <= lb["h_max"]) & (a[:, 1] >= lb["s_min"]))
+        keep &= a[:, 1] >= 25
+        a = a[keep]
+        if len(a) < 200:
+            return None, "too few clean mat samples"
+        lo = np.percentile(a, 4, axis=0)
+        hi = np.percentile(a, 96, axis=0)
+        if hi[0] - lo[0] > 45:
+            return None, f"mat hue spread {lo[0]:.0f}-{hi[0]:.0f} too wide - is the camera on the mat?"
+        rng = {"h_min": int(max(0, lo[0] - 6)), "h_max": int(min(179, hi[0] + 6)),
+               "s_min": int(max(0, lo[1] - 15)), "s_max": int(min(255, hi[1] + 20)),
+               "v_min": int(max(0, lo[2] - 15)), "v_max": int(min(255, hi[2] + 20))}
+        return rng, f"learned from {len(a)} samples beside the line"
+
+    # ---------------- Arena edge (printed tarpaulin, white unprinted border) ----
+    ARENA_EVERY = 3          # frames between arena checks
+    ARENA_HOLD = 15          # frames to keep the last arena when it isn't found
+    ARENA_WORK_W = 320       # width the arena is found at (cheap; edges are big)
+
+    def _detect_arena(self, frame, robot, robot_mask):
+        """
+        The arena is a printed tarpaulin with a thin white unprinted border.
+        Find that border: long, thin white strips (a straight side, a corner,
+        or the whole ring). Letters, balls and glare are short or solid and are
+        skipped; a robot standing on the border only leaves a gap. The arena is
+        the convex shape enclosing the border strips (the tarpaulin is a
+        rectangle, so it is convex in the picture).
+        Returns (filled mask at ARENA_WORK_W width, scale) or None.
+        """
+        h0, w0 = frame.shape[:2]
+        s = self.ARENA_WORK_W / float(w0)
+        small = cv2.resize(frame, (self.ARENA_WORK_W, max(8, int(round(h0 * s)))),
+                           interpolation=cv2.INTER_AREA)
+        h, w = small.shape[:2]
+        lab = cv2.cvtColor(small, cv2.COLOR_BGR2LAB)
+        L = lab[:, :, 0]
+        a = lab[:, :, 1].astype(np.int16)
+        b = lab[:, :, 2].astype(np.int16)
+        # "White" is measured against the light in the room, not fixed
+        # values: a warm bulb tints the white border yellow-orange and dim
+        # light makes it grey. The brightest things in view give the light's
+        # colour (the border, labels, white balls), so chroma is taken
+        # relative to them, and brightness relative to the scene.
+        bright = L >= np.percentile(L, 97)
+        a0 = int(np.clip(np.median(a[bright]), 128 - 30, 128 + 30))
+        b0 = int(np.clip(np.median(b[bright]), 128 - 30, 128 + 30))
+        chroma = np.abs(a - a0) + np.abs(b - b0)
+        neutral = chroma <= 24
+        sample = L[neutral]
+        if sample.size < 200:
+            return None
+        ref = float(np.percentile(sample, 98))
+        if ref < 60 or ref - float(np.median(L)) < 30:
+            return None                      # nothing stands out as white: no border in view
+        white = (neutral & (L >= max(50.0, 0.72 * ref))).astype(np.uint8) * 255
+        if robot_mask is not None:
+            rm = cv2.resize(robot_mask, (w, h), interpolation=cv2.INTER_NEAREST)
+            white[cv2.dilate(rm, self._k_ell3) > 0] = 0   # the white chassis is not the border
+        white = cv2.morphologyEx(white, cv2.MORPH_CLOSE, self._k_ell3)   # bridge dirt/shadow gaps
+        # Cut away solid white areas (a wall, paper, glare on the mat): they
+        # can touch the border and would then count as part of it. The
+        # border is a thin strip, so an opening wider than it keeps only
+        # the solid areas, which are then removed.
+        kt = max(7, int(round(0.045 * w))) | 1
+        solid = cv2.morphologyEx(white, cv2.MORPH_OPEN,
+                                 cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (kt, kt)))
+        white = cv2.subtract(white, cv2.dilate(solid, self._k_ell3, iterations=2))
+
+        num, lbl, stats, _ = cv2.connectedComponentsWithStats(white, connectivity=8)
+        min_long = 0.22 * min(w, h)
+        keep = []
+        for i in range(1, num):
+            bw, bh, area = stats[i, cv2.CC_STAT_WIDTH], stats[i, cv2.CC_STAT_HEIGHT], stats[i, cv2.CC_STAT_AREA]
+            if max(bw, bh) < min_long or area < 20:
+                continue
+            pts = cv2.findNonZero((lbl[stats[i, 1]:stats[i, 1] + bh, stats[i, 0]:stats[i, 0] + bw] == i)
+                                  .astype(np.uint8))
+            (_, _), (rw, rh), _ = cv2.minAreaRect(pts)
+            # Thin: a line, an L-shaped corner or the ring covers little of
+            # its own rotated box; a glare patch or a white sheet covers most
+            if area > 0.35 * max(1.0, rw * rh):
+                continue
+            keep.append(pts + np.array([[stats[i, 0], stats[i, 1]]], np.int32))
+        if len(keep) == 0:
+            return None
+        hull = cv2.convexHull(np.vstack(keep))
+        if cv2.contourArea(hull) < 0.15 * w * h:
+            return None                      # a single short strip is not enough to know the arena
+        arena = np.zeros((h, w), np.uint8)
+        cv2.fillPoly(arena, [hull.reshape(-1, 2)], 255)
+        return arena, s, hull.reshape(-1, 2), small
+
+    def _update_arena(self, frame, robot, robot_mask):
+        if self._frame_idx % self.ARENA_EVERY:
+            return
+        found = self._detect_arena(frame, robot, robot_mask)
+        if found is None:
+            self._arena_miss += 1
+            if self._arena_miss > self.ARENA_HOLD:
+                self.latest_arena = None
+            self._layout_missed()
+            return
+        arena, s, hull, small = found
+        self._arena_miss = 0
+        self._update_layout(hull, small, s, robot_mask)
+        # Distance to the edge. The picture's own border is NOT an edge (the
+        # camera just doesn't see further), so pad with "inside" first.
+        padded = cv2.copyMakeBorder(arena, 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=255)
+        dist = cv2.distanceTransform(padded, cv2.DIST_L2, 3)[1:-1, 1:-1]
+        cnts, _ = cv2.findContours(arena, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        outline = None
+        if cnts:
+            c = max(cnts, key=cv2.contourArea)
+            outline = (cv2.approxPolyDP(c, 1.5, True).reshape(-1, 2) / s).astype(np.int32)
+        self.latest_arena = {
+            "dist": dist,          # px at work scale; 0 outside the printed area
+            "scale": s,            # work px per processing px
+            "outline": outline,    # processing px
+            "ts": time.time(),
+        }
+
+    # ---------------- Zones from the arena outline + known mat layout ----------
+    # The mat is ARENA_W_CM x ARENA_H_CM with the zones at fixed places
+    # (ZONE_CM). Once the four sides of the white border are known, a
+    # perspective transform puts every zone in the picture - even when its
+    # label is unreadable (glare, steep angle, robot or hand over it).
+    LAYOUT_HOLD = 20        # arena checks to keep the layout when the outline is lost
+    LAYOUT_MIN_SCORE = 0.10 # colour evidence needed to trust which way round the mat is
+
+    @staticmethod
+    def _fit_arena_quad(hull, w, h):
+        """Four corners (clockwise in the picture) of the arena from its
+        convex outline. Sides lying on the picture's edge are the camera's
+        limit, not the arena's, so they are dropped and the four real sides
+        are extended: a corner outside the picture is still found."""
+        hull = hull.astype(np.float32)
+        peri = cv2.arcLength(hull.reshape(-1, 1, 2), True)
+        poly = cv2.approxPolyDP(hull.reshape(-1, 1, 2), 0.012 * peri, True).reshape(-1, 2)
+        if len(poly) < 4:
+            return None
+        if cv2.contourArea(poly) < 0:           # make the order clockwise on screen (y down)
+            poly = poly[::-1]
+
+        def on_border(p, q):
+            m = 3.0
+            return ((p[0] <= m and q[0] <= m) or (p[0] >= w - 1 - m and q[0] >= w - 1 - m)
+                    or (p[1] <= m and q[1] <= m) or (p[1] >= h - 1 - m and q[1] >= h - 1 - m))
+
+        n = len(poly)
+        edges = []   # (start, end) of real sides, in outline order
+        for i in range(n):
+            p, q = poly[i], poly[(i + 1) % n]
+            if on_border(p, q) or np.linalg.norm(q - p) < 4:
+                continue
+            edges.append([p.copy(), q.copy()])
+        # Join neighbouring pieces of the same side (a gap where the robot
+        # stands on the border, a slightly bent tarpaulin edge)
+        merged = True
+        while merged and len(edges) > 4:
+            merged = False
+            for i in range(len(edges)):
+                a, b = edges[i], edges[(i + 1) % len(edges)]
+                da, db = a[1] - a[0], b[1] - b[0]
+                cosang = float(np.dot(da, db) / (np.linalg.norm(da) * np.linalg.norm(db) + 1e-6))
+                if cosang > 0.985:              # within ~10 deg
+                    edges[i] = [a[0], b[1]]
+                    del edges[(i + 1) % len(edges)]
+                    merged = True
+                    break
+        if len(edges) < 4:
+            return None
+        if len(edges) > 4:
+            order = sorted(range(len(edges)), key=lambda i: -np.linalg.norm(edges[i][1] - edges[i][0]))
+            keep = sorted(order[:4])
+            edges = [edges[i] for i in keep]
+
+        def intersect(e1, e2):
+            p, r = e1[0], e1[1] - e1[0]
+            q, t = e2[0], e2[1] - e2[0]
+            den = r[0] * t[1] - r[1] * t[0]
+            if abs(den) < 1e-6:
+                return None
+            u = ((q[0] - p[0]) * t[1] - (q[1] - p[1]) * t[0]) / den
+            return p + u * r
+
+        corners = []
+        for i in range(4):
+            c = intersect(edges[i], edges[(i + 1) % 4])
+            if c is None:
+                return None
+            corners.append(c)
+        quad = np.array(corners, np.float32)
+        # Sanity: convex, not absurdly far outside the picture, and it must
+        # actually contain what was seen of the arena
+        if not cv2.isContourConvex(quad.reshape(-1, 1, 2).astype(np.float32)):
+            return None
+        if (np.any(quad[:, 0] < -0.6 * w) or np.any(quad[:, 0] > 1.6 * w)
+                or np.any(quad[:, 1] < -0.6 * h) or np.any(quad[:, 1] > 1.6 * h)):
+            return None
+        q_area = abs(cv2.contourArea(quad))
+        h_area = abs(cv2.contourArea(hull))
+        if q_area < h_area * 0.95 or h_area < 0.55 * q_area:
+            return None
+        return quad
+
+    @staticmethod
+    def _cm_rect(x1, y1, x2, y2):
+        return np.array([[x1, y1], [x2, y1], [x2, y2], [x1, y2]], np.float32)
+
+    def _project_zones(self, quad, shift):
+        """Zone quads (picture px) for one way of laying the mat on quad."""
+        # Mat corners in the order that is clockwise on screen when seen
+        # from above (checked against a straight-down view of the mat)
+        mat = np.array([[0, 0], [ARENA_W_CM, 0], [ARENA_W_CM, ARENA_H_CM], [0, ARENA_H_CM]], np.float32)
+        img = np.roll(quad, -shift, axis=0).astype(np.float32)
+        H = cv2.getPerspectiveTransform(mat, img)
+        out = {}
+        for kind, rect in ZONE_CM.items():
+            pts = cv2.perspectiveTransform(self._cm_rect(*rect).reshape(-1, 1, 2), H).reshape(4, 2)
+            out[kind] = zone_text._order_quad(pts)
+        return out, H
+
+    def _layout_score(self, zones, hsv, robot_small, quad, shift):
+        """How well one orientation fits what is seen: zone colours (purple
+        START, teal DROP-OFF, dark PICKUP), zones whose label was read, and
+        the long side of the mat on the long side of the outline."""
+        hh, ww = hsv.shape[:2]
+        score = 0.0
+        for kind, key, weight in (("start", "start_zone", 1.0), ("dropoff", "dropoff", 1.0),
+                                  ("pickup", "pickup", 0.4)):
+            rng = self.settings.get(key)
+            if rng is None:
+                continue
+            m = np.zeros((hh, ww), np.uint8)
+            cv2.fillPoly(m, [np.round(zones[kind]).astype(np.int32)], 255)
+            if robot_small is not None:
+                m[robot_small > 0] = 0
+            n = cv2.countNonZero(m)
+            if n < 12:
+                continue                      # out of view or hidden: no evidence either way
+            hit = cv2.inRange(hsv, np.array([rng["h_min"], rng["s_min"], rng["v_min"]], np.uint8),
+                              np.array([rng["h_max"], rng["s_max"], rng["v_max"]], np.uint8))
+            score += weight * cv2.countNonZero(cv2.bitwise_and(hit, m)) / float(n)
+        # A label that was read is the strongest evidence
+        for kind, (tx, ty, size, seen_at) in self._text_seen.items():
+            if self._frame_idx - seen_at > 300:
+                continue                      # old: the camera may have moved since
+            c = zones[kind].mean(axis=0)
+            d = math.hypot(c[0] - tx, c[1] - ty)
+            score += 1.5 if d < 0.8 * size else -0.5
+        # Mat's long side (120 cm) on the outline's longer pair of sides
+        sides = [np.linalg.norm(quad[(i + 1) % 4] - quad[i]) for i in range(4)]
+        long_first = (sides[0] + sides[2]) >= (sides[1] + sides[3])
+        if long_first == (shift % 2 == 0):
+            score += 0.15
+        if shift == self._layout_shift:
+            score += 0.2                      # don't flip without good reason
+        return score
+
+    def _layout_missed(self):
+        self._layout_miss += 1
+        if self._layout_miss > self.LAYOUT_HOLD:
+            self.latest_layout = None
+
+    def _update_layout(self, hull, small, s, robot_mask):
+        hh, ww = small.shape[:2]
+        quad = self._fit_arena_quad(hull, ww, hh)
+        if quad is None:
+            self._layout_missed()
+            return
+        hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+        robot_small = None
+        if robot_mask is not None:
+            robot_small = cv2.dilate(cv2.resize(robot_mask, (ww, hh), interpolation=cv2.INTER_NEAREST),
+                                     self._k_ell3)
+        best = None
+        for shift in range(4):
+            zones, _ = self._project_zones(quad, shift)
+            sc = self._layout_score(zones, hsv, robot_small, quad, shift)
+            if best is None or sc > best[0]:
+                best = (sc, shift, zones)
+        sc, shift, zones = best
+        if sc < self.LAYOUT_MIN_SCORE + (0.35 if self._layout_shift is None else 0.2):
+            self._layout_missed()             # can't tell which way round the mat lies
+            return
+        self._layout_shift = shift
+        self._layout_miss = 0
+        inv = 1.0 / s
+        layout = {}
+        for kind, q in zones.items():
+            prev = (self.latest_layout or {}).get(kind)
+            z = self._zone_from_quad(q * inv, {"source": "layout"}, with_slots=(kind == "dropoff"))
+            layout[kind] = self._smooth_zone(z, prev, alpha=0.3)
+        layout["arena_quad"] = (quad * inv).tolist()
+        self.latest_layout = layout
+
+    def _note_text_zone(self, kind, zone):
+        """Remember where a zone's label was read (arena work scale), so the
+        layout is turned the way the labels say."""
+        if zone is None or zone.get("source") != "text" or zone.get("held"):
+            return
+        s = self.ARENA_WORK_W / float(self.PROCESS_MAX_W)
+        if self.latest_arena is not None:
+            s = self.latest_arena["scale"]
+        _, _, bw, bh = zone["bbox"]
+        self._text_seen[kind] = (zone["x"] * s, zone["y"] * s, max(bw, bh) * s, self._frame_idx)
+
+    def arena_edge_distance(self, x, y):
+        """Distance (processing px) from (x, y) to the arena's white border,
+        0 when outside, None when unknown (no arena / point out of view)."""
+        arena = self.latest_arena
+        if arena is None:
+            return None
+        s = arena["scale"]
+        dist = arena["dist"]
+        xi, yi = int(round(x * s)), int(round(y * s))
+        hh, ww = dist.shape[:2]
+        if not (0 <= xi < ww and 0 <= yi < hh):
+            # Out of the picture. If the picture's edge right there is
+            # already outside the arena, the point is too (the arena is
+            # convex); otherwise the camera just doesn't see that far.
+            cx, cy = min(max(xi, 0), ww - 1), min(max(yi, 0), hh - 1)
+            return 0.0 if dist[cy, cx] <= 0 else None
+        return float(dist[yi, xi]) / s
+
     def _draw_overlay(
         self, canvas, detections, robot, start_zone, pickup, dropoff, roi_y_top, roi_y_bot
     ):
         h, w = canvas.shape[:2]
+
+        arena = self.latest_arena
+        if arena is not None and arena.get("outline") is not None and len(arena["outline"]) >= 3:
+            cv2.polylines(canvas, [arena["outline"].reshape(-1, 1, 2)], True, (0, 215, 255), 1, cv2.LINE_AA)
+            ax, ay = arena["outline"].min(axis=0)
+            cv2.putText(canvas, "ARENA", (int(ax) + 4, int(ay) + 14),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.42, (0, 215, 255), 1, cv2.LINE_AA)
+
+        side = self.latest_arena_side
+        if side is not None:
+            y1, y2 = int(h * self.ARENA_BAND[0]), int(h * self.ARENA_BAND[1])
+            thr = float(self.settings.get("arena_in_frac", 0.05))
+            n_in = sum(1 for key in ("left", "center", "right") if side[key] >= thr)
+            cv2.putText(canvas, "FORWARD OK" if n_in >= 2 else "NO FORWARD (<2 green)",
+                        (6, max(14, y1 - 6)), cv2.FONT_HERSHEY_SIMPLEX, 0.45,
+                        (0, 200, 0) if n_in >= 2 else (0, 0, 255), 1, cv2.LINE_AA)
+            for i, key in enumerate(("left", "center", "right")):
+                x1, x2 = int(w * i / 3), int(w * (i + 1) / 3)
+                ok = side[key] >= thr
+                col = (0, 200, 0) if ok else (0, 0, 255)
+                cv2.rectangle(canvas, (x1 + 2, y1), (x2 - 2, y2), col, 1)
+                cv2.putText(canvas, f"{'IN' if ok else 'OUT'} {side[key]:.2f}", (x1 + 6, y1 + 14),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.4, col, 1, cv2.LINE_AA)
+
+        line = self.latest_line
+        if line is not None:
+            p1, p2 = tuple(line["p_bot"]), tuple(line["p_top"])
+            cv2.line(canvas, p1, p2, (255, 0, 255), 2, cv2.LINE_AA)
+            cv2.putText(canvas, f"LINE {line['offset']:+.2f} {line['angle_deg']:+.0f}deg",
+                        (max(4, min(p2[0], w - 150)), max(14, p2[1] - 6)),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 0, 255), 1, cv2.LINE_AA)
 
         if roi_y_top > 0:
             cv2.line(canvas, (0, roi_y_top), (w, roi_y_top), (90, 90, 90), 1)
@@ -1436,7 +2512,7 @@ class BallDetector:
             cv2.polylines(canvas, [p_poly], True, (220, 90, 220), 2)
             px, py, _, _ = pickup["bbox"]
             cv2.putText(
-                canvas, "PICKUP", (px, max(14, py - 4)),
+                canvas, "PICKUP" + (" (est)" if pickup.get("source") == "layout" else ""), (px, max(14, py - 4)),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.45, (220, 90, 220), 1, cv2.LINE_AA
             )
 
@@ -1445,7 +2521,7 @@ class BallDetector:
             cv2.polylines(canvas, [d_poly], True, (200, 200, 40), 2)
             dx, dy, _, _ = dropoff["bbox"]
             cv2.putText(
-                canvas, "DROP-OFF", (dx, max(14, dy - 4)),
+                canvas, "DROP-OFF" + (" (est)" if dropoff.get("source") == "layout" else ""), (dx, max(14, dy - 4)),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.45, (200, 200, 40), 1, cv2.LINE_AA
             )
             for s_idx, (slx, sly) in dropoff["slots"].items():

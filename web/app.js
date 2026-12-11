@@ -28,6 +28,9 @@ let currentPreset = "alternating";
 let selectedSlot = null;
 let semiPollTimer = null;
 let autoPollTimer = null;
+let latestUltrasonicMap = null;
+let liveUltrasonicDist = null;
+let liveUltrasonicStatus = "OFFLINE";
 
 /* GENERAL HELPERS */
 
@@ -75,6 +78,10 @@ function updateSpeedometer(telemetry) {
   const semiLabel = $("semiDistanceLabel");
 
   if (!connected || !telemetry) {
+    liveUltrasonicDist = null;
+    liveUltrasonicStatus = "OFFLINE";
+    if (typeof drawUltrasonicRadar === "function") drawUltrasonicRadar();
+
     if (mpsEl) mpsEl.textContent = "0.0";
     if (rpmEl) rpmEl.textContent = "0";
     if (distEl) distEl.textContent = "--.-";
@@ -104,8 +111,20 @@ function updateSpeedometer(telemetry) {
     OFFLINE:         { text: "OFFLINE",          state: "offline" }
   };
 
-  const info = statusMap[rawStatus] || { text: rawStatus, state: "approaching" };
+  const info = { ...(statusMap[rawStatus] || { text: rawStatus, state: "approaching" }) };
   const distText = (typeof dist === "number" && dist < 400) ? dist.toFixed(1) : "--.-";
+
+  liveUltrasonicDist = (typeof dist === "number" && dist > 0 && dist < 400) ? dist : null;
+  liveUltrasonicStatus = rawStatus;
+  if (typeof drawUltrasonicRadar === "function") drawUltrasonicRadar();
+
+  const range = telemetry.pickup_range;      // "close" / "long" when READY
+  const rangeText = range === "long" ? "LONG RANGE" : range === "close" ? "CLOSE RANGE" : "";
+  if (rawStatus === "READY_TO_PICKUP" && rangeText) info.text = `READY · ${rangeText}`;
+  document.querySelectorAll(".pickup-range-now").forEach(el => {
+    el.dataset.range = range || "";
+    el.textContent = rangeText || (info.state === "offline" ? "--" : "NOT IN RANGE");
+  });
 
   if (distEl) distEl.textContent = distText;
   if (statusEl) statusEl.textContent = info.text;
@@ -205,40 +224,8 @@ function setCamera(ok, source) {
 
   if (ok) {
     showBothCameraStreams();
-
-    $("visionState").textContent =
-      visionEnabled ? "CALIBRATING" : "LIVE";
-    $("visionState").classList.add("active");
-
-    clearInterval(visionCountTimer);
-    visionCountTimer = setInterval(
-      visionRefreshCounts,
-      450
-    );
-    visionRefreshCounts();
   } else {
-    clearInterval(visionCountTimer);
-    visionCountTimer = null;
-
     $("cameraFeed").removeAttribute("src");
-    $("calibrationFeed").removeAttribute("src");
-
-    $("calibrationFeed").classList.remove("visible");
-    $("calibrationPlaceholder").style.display = "grid";
-
-    $("orangeCount").textContent = "0";
-    $("whiteCount").textContent = "0";
-    $("totalCount").textContent = "0";
-
-    visionEnabled = false;
-    $("visionEnable").textContent = "CALIBRATE";
-
-    $("visionState").textContent = "STANDBY";
-    $("visionState").classList.remove("active");
-
-    document.body.classList.remove(
-      "vision-calibration-open"
-    );
   }
 }
 
@@ -393,8 +380,19 @@ function updateDriveFromPointer(event) {
     dy = dy / distance * max;
   }
 
+  // Snap to straight: a thumb a little off centre would otherwise send
+  // slightly unequal wheel powers, and the firmware's wheel sync holds that
+  // ratio exactly -> a steady curve. Small sideways offsets mean "straight".
+  let x = dx / max;
+  const STRAIGHT_SNAP = 0.15;
+  if (Math.abs(x) < STRAIGHT_SNAP) {
+    x = 0;
+  } else {
+    x = Math.sign(x) * (Math.abs(x) - STRAIGHT_SNAP) / (1 - STRAIGHT_SNAP);
+  }
+
   driveVector = {
-    x: dx / max,
+    x: x,
     y: dy / max
   };
 
@@ -815,6 +813,114 @@ function setAutoStep(stepKey) {
   });
 }
 
+function drawUltrasonicRadar(mapData) {
+  if (mapData !== undefined) {
+    latestUltrasonicMap = mapData;
+  }
+  const activeMap = latestUltrasonicMap;
+
+  const canvas = $("ultrasonicRadar");
+  const readout = $("ultrasonicRadarReadout");
+  if (!canvas || !readout) return;
+
+  const ctx = canvas.getContext("2d");
+  const w = canvas.width;
+  const h = canvas.height;
+  const cx = w / 2;
+  const cy = h - 18;
+  const maxR = h - 32;
+  const maxCm = 110;
+
+  ctx.clearRect(0, 0, w, h);
+
+  // Draw distance rings (25, 50, 75, 100 cm)
+  ctx.strokeStyle = "#1b323d";
+  ctx.lineWidth = 1;
+  [25, 50, 75, 100].forEach(cm => {
+    const r = (cm / maxCm) * maxR;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, Math.PI, 0);
+    ctx.stroke();
+  });
+
+  // Always draw center 0° forward guide line
+  ctx.strokeStyle = "#233f4d";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.lineTo(cx, cy - maxR);
+  ctx.stroke();
+
+  // Overlay multi-angle sweep points if a sweep has run
+  const hasSweep = activeMap && Array.isArray(activeMap.points) && activeMap.points.length > 0;
+  if (hasSweep) {
+    activeMap.points.forEach(pt => {
+      const rad = ((pt.angle_deg - 90) * Math.PI) / 180;
+      ctx.strokeStyle = "#162933";
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + Math.cos(rad) * maxR, cy + Math.sin(rad) * maxR);
+      ctx.stroke();
+
+      if (typeof pt.distance_cm === "number") {
+        const r = Math.min(maxR, (pt.distance_cm / maxCm) * maxR);
+        const px = cx + Math.cos(rad) * r;
+        const py = cy + Math.sin(rad) * r;
+        ctx.fillStyle = pt.in_cluster ? "#00ff88" : "#3a7ca5";
+        ctx.beginPath();
+        ctx.arc(px, py, pt.in_cluster ? 5 : 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    });
+
+    if (typeof activeMap.best_angle === "number" && typeof activeMap.best_cm === "number") {
+      const bestRad = ((activeMap.best_angle - 90) * Math.PI) / 180;
+      const bestR = Math.min(maxR, (activeMap.best_cm / maxCm) * maxR);
+      ctx.strokeStyle = "#ffaa00";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + Math.cos(bestRad) * bestR, cy + Math.sin(bestRad) * bestR);
+      ctx.stroke();
+    }
+  }
+
+  // Always plot live 0° forward ultrasonic ping
+  if (typeof liveUltrasonicDist === "number") {
+    const clampedCm = Math.min(maxCm, liveUltrasonicDist);
+    const liveR = (clampedCm / maxCm) * maxR;
+    const py = cy - liveR;
+    const isReady = liveUltrasonicStatus === "READY_TO_PICKUP";
+    const isClose = liveUltrasonicStatus === "TOO_CLOSE";
+    const color = isReady ? "#00ff88" : isClose ? "#ff5566" : "#38bdf8";
+
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx, py);
+    ctx.stroke();
+
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(cx, py, 5, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (hasSweep && typeof activeMap.best_angle === "number") {
+      readout.textContent = `LIVE 0°: ${liveUltrasonicDist.toFixed(1)} cm · SWEEP: ${activeMap.best_angle}° @ ${activeMap.best_cm} cm`;
+    } else {
+      readout.textContent = `ULTRASONIC LIVE (0°): ${liveUltrasonicDist.toFixed(1)} cm`;
+    }
+  } else if (hasSweep && typeof activeMap.best_angle === "number") {
+    const memTag = activeMap.used_memory ? " (TRACED)" : "";
+    readout.textContent = `TURN #${activeMap.turn} · CLOSEST: ${activeMap.best_angle}° @ ${activeMap.best_cm} cm${memTag}`;
+  } else {
+    readout.textContent = (liveUltrasonicStatus === "OFFLINE" || liveUltrasonicStatus === "NO_SIGNAL")
+      ? "ULTRASONIC MAP: SENSOR OFFLINE"
+      : "ULTRASONIC LIVE (0°): CLEAR (>110 cm)";
+  }
+}
+
 function updateAutoUi(auto) {
   const labelEl = $("autoProgressLabel");
   const barEl = $("autoProgressBar");
@@ -823,6 +929,7 @@ function updateAutoUi(auto) {
   if (!labelEl || !barEl || !statusEl || !btn) return;
 
   setAutoStep(auto.step || "init");
+  drawUltrasonicRadar(auto.ultrasonic_map);
   barEl.style.width = `${auto.progress || 0}%`;
   labelEl.textContent = auto.running
     ? `BALL #${auto.slot} (${String(auto.expected_color || "").toUpperCase()}) · ${auto.progress || 0}%`
@@ -872,7 +979,7 @@ if ($("autoStart")) {
       }
 
       await api("/api/auto/start", {});
-      toast("Autonomous sorting started!");
+      toast("Autonomous sorting started! Pickup range is chosen by the ultrasonic sensor.");
       clearInterval(autoPollTimer);
       autoPollTimer = setInterval(pollAutoStatus, 250);
       pollAutoStatus();
@@ -887,11 +994,17 @@ if ($("autoCalibrate")) {
   $("autoCalibrate").addEventListener("click", async () => {
     const btn = $("autoCalibrate");
     btn.disabled = true;
-    toast("Measuring grip point... keep the ball between the open jaws.");
+    const gate = window.mexPickupGate;
+    const dist = gate ? `${Number(gate.target_cm).toFixed(1)} cm` : "the pickup distance";
+    const rangeLabel = "close-range";
+    toast(`Measuring grip point... keep the ball in front of the gripper at ${dist} (close range, READY).`);
     try {
       const data = await api("/api/auto/calibrate_grasp", {});
       const g = data.geometry || {};
-      const msg = `Grip point saved: ${g.grasp_forward} marker widths ahead, ${g.grasp_side} to the side.`;
+      const label = data.range?.label || rangeLabel;
+      if (window.mexRefreshGate) window.mexRefreshGate();
+      const msg = `${label} grip point saved: ${g.grasp_forward} marker widths ahead, ${g.grasp_side} to the side` +
+        (data.ultrasonic_cm != null ? ` (sensor ${data.ultrasonic_cm} cm).` : ".");
       toast(msg);
       if ($("autoStatus")) $("autoStatus").textContent = msg;
     } catch (err) {
@@ -1057,7 +1170,8 @@ if ($("semiStart")) {
       toast(
         res.phase === "place"
           ? `Placing ${res.color} ball into rack...`
-          : `Picking up ${res.color} ball...`
+          : `Picking up ${res.color} ball (${(res.range_label || "").toLowerCase() || "range"})...` +
+            (res.note ? ` ${res.note}` : "")
       );
 
       clearInterval(semiPollTimer);
@@ -1167,6 +1281,7 @@ function applyMode(mode) {
       semiForceConfirm = false;
     }
     if (mode === "auto") {
+      drawUltrasonicRadar();
       pollAutoStatus();
       clearInterval(autoPollTimer);
       autoPollTimer = setInterval(pollAutoStatus, 300);
@@ -1288,381 +1403,9 @@ $("stopCamera").addEventListener("click", async () => {
   }
 });
 
-/* =========================================
-   VISION CALIBRATION
-   ========================================= */
-
-let visionDefaults = {
-  orange: {
-    h_min: 4,
-    h_max: 24,
-    s_min: 125,
-    s_max: 255,
-    v_min: 75,
-    v_max: 255
-  },
-
-  white: {
-    h_min: 0,
-    h_max: 179,
-    s_min: 0,
-    s_max: 55,
-    v_min: 185,
-    v_max: 255
-  },
-
-  min_area: 220,
-  max_area: 28000,
-  min_circularity: 0.58,
-  min_solidity: 0.82,
-  roi_top: 0.20,
-  blur: 5,
-  view: "annotated"
-};
-
-let visionSettings = structuredClone(visionDefaults);
-let visionColor = "orange";
-let visionEnabled = false;
-let visionUpdateTimer = null;
-let visionCountTimer = null;
-
-const visionSliderMap = {
-  h_min: "hMin",
-  h_max: "hMax",
-  s_min: "sMin",
-  s_max: "sMax",
-  v_min: "vMin",
-  v_max: "vMax"
-};
-
-function visionReadControls() {
-  const colorSettings = {};
-
-  for (const [key, id] of Object.entries(visionSliderMap)) {
-    colorSettings[key] = Number($(id).value);
-  }
-
-  visionSettings[visionColor] = colorSettings;
-
-  visionSettings.min_area =
-    Number($("minArea").value);
-
-  visionSettings.min_circularity =
-    Number($("minCircularity").value);
-
-  if ($("roiTop")) {
-    visionSettings.roi_top =
-      Number($("roiTop").value) / 100.0;
-  }
-
-  visionSettings.blur =
-    Number($("blur").value);
-
-  visionSettings.view =
-    $("visionView").value;
-
-  return visionSettings;
-}
-
-function visionRenderControls() {
-  const colorSettings = visionSettings[visionColor];
-
-  for (const [key, id] of Object.entries(visionSliderMap)) {
-    $(id).value = colorSettings[key];
-    $(`${id}Value`).textContent = colorSettings[key];
-  }
-
-  $("minArea").value = visionSettings.min_area;
-  $("minAreaValue").textContent = visionSettings.min_area;
-
-  $("minCircularity").value =
-    visionSettings.min_circularity;
-
-  $("circularityValue").textContent =
-    Number(visionSettings.min_circularity).toFixed(2);
-
-  if ($("roiTop")) {
-    const roiPct = Math.round((Number(visionSettings.roi_top ?? 0.20)) * 100);
-    $("roiTop").value = roiPct;
-    $("roiTopValue").textContent = `${roiPct}%`;
-  }
-
-  $("blur").value = visionSettings.blur;
-  $("blurValue").textContent = visionSettings.blur;
-
-  $("visionView").value = visionSettings.view;
-
-  document.querySelectorAll(".vision-tab").forEach(tab => {
-    tab.classList.toggle(
-      "active",
-      tab.dataset.color === visionColor
-    );
-  });
-}
-
-async function visionPostSettings() {
-  visionReadControls();
-
-  try {
-    await api("/api/vision/settings", visionSettings);
-  } catch (err) {
-    toast("Vision settings: " + err.message);
-  }
-}
-
-function visionScheduleUpdate() {
-  clearTimeout(visionUpdateTimer);
-
-  visionUpdateTimer = setTimeout(() => {
-    visionPostSettings();
-  }, 180);
-}
-
 function showBothCameraStreams() {
-  const streamUrl = `/video_feed?t=${Date.now()}`;
-
-  $("cameraFeed").src = streamUrl;
+  $("cameraFeed").src = `/video_feed?t=${Date.now()}`;
   $("cameraFeed").classList.add("visible");
-
-  $("calibrationFeed").src = streamUrl;
-  $("calibrationFeed").classList.add("visible");
-
-  $("calibrationPlaceholder").style.display = "none";
-}
-
-function showCalibrationStream() {
-  showBothCameraStreams();
-}
-
-function restoreNormalCameraStream() {
-  showBothCameraStreams();
-}
-
-async function visionRefreshCounts() {
-  if (!cameraRunning) return;
-
-  try {
-    const data = await api("/api/vision/detections");
-
-    $("orangeCount").textContent = data.orange;
-    $("whiteCount").textContent = data.white;
-    $("totalCount").textContent = data.total;
-  } catch (_) {
-    // Counts will refresh on the next interval.
-  }
-}
-
-async function visionOpen() {
-  if (!cameraRunning) {
-    toast("Start the camera first.");
-    return;
-  }
-
-  try {
-    await visionPostSettings();
-
-    visionEnabled = true;
-
-    document.body.classList.add(
-      "vision-calibration-open"
-    );
-
-    $("visionState").textContent = "CALIBRATING";
-    $("visionState").classList.add("active");
-
-    $("visionEnable").textContent = "CLOSE";
-
-    showCalibrationStream();
-
-    clearInterval(visionCountTimer);
-
-    visionCountTimer = setInterval(
-      visionRefreshCounts,
-      450
-    );
-
-    visionRefreshCounts();
-  } catch (err) {
-    toast(err.message);
-  }
-}
-
-function visionClose() {
-  visionEnabled = false;
-
-  document.body.classList.remove(
-    "vision-calibration-open"
-  );
-
-  $("visionEnable").textContent = "CALIBRATE";
-
-  if (cameraRunning) {
-    $("visionState").textContent = "LIVE";
-    $("visionState").classList.add("active");
-    restoreNormalCameraStream();
-  } else {
-    clearInterval(visionCountTimer);
-    visionCountTimer = null;
-
-    $("visionState").textContent = "STANDBY";
-    $("visionState").classList.remove("active");
-
-    $("calibrationFeed").removeAttribute("src");
-    $("calibrationFeed").classList.remove("visible");
-    $("calibrationPlaceholder").style.display = "grid";
-  }
-}
-
-$("visionEnable").addEventListener("click", () => {
-  if (visionEnabled) {
-    visionClose();
-  } else {
-    visionOpen();
-  }
-});
-
-/* COLOR TABS */
-
-document.querySelectorAll(".vision-tab").forEach(tab => {
-  tab.addEventListener("click", () => {
-    visionReadControls();
-
-    visionColor = tab.dataset.color;
-
-    visionRenderControls();
-    visionScheduleUpdate();
-  });
-});
-
-/* SLIDERS */
-
-[
-  ...Object.values(visionSliderMap),
-  "minArea",
-  "minCircularity",
-  "roiTop",
-  "blur"
-].forEach(id => {
-  if (!$(id)) return;
-  $(id).addEventListener("input", () => {
-    const output = $(`${id}Value`);
-
-    if (id === "minCircularity") {
-      output.textContent =
-        Number($(id).value).toFixed(2);
-    } else if (id === "roiTop") {
-      output.textContent = `${$(id).value}%`;
-    } else {
-      output.textContent = $(id).value;
-    }
-
-    visionReadControls();
-    visionScheduleUpdate();
-  });
-});
-
-/* VIEW SELECTION */
-
-$("visionView").addEventListener("change", () => {
-  visionReadControls();
-  visionScheduleUpdate();
-});
-
-/* SAVE SETTINGS */
-
-$("saveVision").addEventListener("click", async () => {
-  try {
-    await visionPostSettings();
-    await api("/api/vision/save");
-
-    toast("Vision calibration saved.");
-  } catch (err) {
-    toast("Save failed: " + err.message);
-  }
-});
-
-/* LOAD SETTINGS */
-
-$("loadVision").addEventListener("click", async () => {
-  try {
-    const data = await api("/api/vision/load");
-
-    visionSettings = data.settings;
-
-    if (typeof data.rotation === "number") {
-      setRotationLabel(data.rotation);
-    }
-
-    visionRenderControls();
-
-    await visionPostSettings();
-
-    toast("Saved calibration loaded.");
-  } catch (err) {
-    toast("Load failed: " + err.message);
-  }
-});
-
-/* RESET SETTINGS */
-
-$("resetVision").addEventListener("click", async () => {
-  visionSettings = structuredClone(visionDefaults);
-
-  visionColor = "orange";
-
-  visionRenderControls();
-
-  await visionPostSettings();
-
-  toast("Calibration values reset to defaults.");
-});
-
-/* INITIALIZE CALIBRATION SETTINGS */
-
-async function visionInitialize() {
-  try {
-    const data = await api("/api/vision/settings");
-
-    visionSettings = data.settings;
-
-    // RESET uses the app's real defaults (vision.py), not a stale copy
-    if (data.defaults) {
-      visionDefaults = structuredClone(data.defaults);
-    }
-
-    visionRenderControls();
-  } catch (err) {
-    console.warn("Could not initialize vision settings:", err);
-    visionRenderControls();
-  }
-}
-
-/* TOP BAR CALIBRATION PANEL TOGGLE */
-
-function setCalibrationPanelVisible(visible) {
-  const card = $("visionCalibrationCard");
-  const btn = $("toggleCalibrationBtn");
-  if (!card) return;
-
-  card.hidden = !visible;
-  if (btn) {
-    btn.classList.toggle("active", visible);
-    btn.textContent = visible ? "HIDE CALIBRATION" : "CALIBRATION";
-  }
-
-  if (!visible && visionEnabled) {
-    visionClose();
-  }
-
-  localStorage.setItem("mexeringhoy_show_calibration", visible ? "1" : "0");
-}
-
-if ($("toggleCalibrationBtn")) {
-  $("toggleCalibrationBtn").addEventListener("click", () => {
-    const card = $("visionCalibrationCard");
-    if (!card) return;
-    setCalibrationPanelVisible(card.hidden);
-  });
 }
 
 /* TOP BAR SHUTDOWN PI BUTTON */
@@ -1706,14 +1449,17 @@ window.addEventListener("beforeunload", () => {
   }
 });
 
-/* POSE CALIBRATOR & GROUND/RACK PROFILE SWITCHER */
+/* POSE CALIBRATOR & CLOSE/LONG RANGE PROFILE SWITCHER */
 
 let posesState = null;
+// Which range's hover / grasp-open poses the calibrator edits. Only a choice
+// for editing: the robot picks the range itself from the ultrasonic reading.
+let calibProfile = "close";
 
 function getSelectedPoseAngles() {
   if (!posesState || !$("poseSelect")) return null;
   const key = $("poseSelect").value;
-  const prof = posesState.active_profile || "ground";
+  const prof = calibProfile;
   if (key === "hover" || key === "grasp_open") {
     return posesState.profiles?.[prof]?.[key] || posesState[key];
   }
@@ -1729,7 +1475,7 @@ function getSelectedPoseAngles() {
 
 function renderPoseCalibrator() {
   if (!posesState) return;
-  const activeProf = posesState.active_profile || "ground";
+  const activeProf = calibProfile;
   document.querySelectorAll(".pose-profile-btn").forEach(btn => {
     const isActive = btn.dataset.profile === activeProf;
     btn.style.background = isActive ? "#1f6feb" : "";
@@ -1738,7 +1484,10 @@ function renderPoseCalibrator() {
 
   const angles = getSelectedPoseAngles();
   if ($("poseSavedReadout") && angles) {
-    $("poseSavedReadout").textContent = `Saved (${activeProf.toUpperCase()}): [${angles.join(", ")}]`;
+    const key = $("poseSelect").value;
+    const perRange = key === "hover" || key === "grasp_open";
+    $("poseSavedReadout").textContent =
+      `Saved${perRange ? ` (${activeProf.toUpperCase()} RANGE)` : ""}: [${angles.join(", ")}]`;
   }
 }
 
@@ -1754,14 +1503,9 @@ async function loadPoses() {
 
 document.querySelectorAll(".pose-profile-btn").forEach(btn => {
   btn.addEventListener("click", async () => {
-    try {
-      const res = await api("/api/poses/profile", { profile: btn.dataset.profile });
-      posesState = res.poses;
-      renderPoseCalibrator();
-      toast(`Pickup profile set to ${btn.dataset.profile.toUpperCase()}`);
-    } catch (err) {
-      toast(err.message);
-    }
+    calibProfile = btn.dataset.profile;
+    renderPoseCalibrator();
+    toast(`Editing ${calibProfile.toUpperCase()} RANGE hover / grasp-open poses`);
   });
 });
 
@@ -1773,7 +1517,7 @@ if ($("testPoseBtn")) {
   $("testPoseBtn").addEventListener("click", async () => {
     const pose = $("poseSelect").value;
     try {
-      const res = await api("/api/poses/test", { pose });
+      const res = await api("/api/poses/test", { pose, profile: calibProfile });
       if (Array.isArray(res.angles)) {
         servoAngles = [...res.angles];
         renderAngles();
@@ -1789,7 +1533,7 @@ if ($("savePoseBtn")) {
   $("savePoseBtn").addEventListener("click", async () => {
     const pose = $("poseSelect").value;
     try {
-      const res = await api("/api/poses/save", { pose, angles: servoAngles });
+      const res = await api("/api/poses/save", { pose, profile: calibProfile, angles: servoAngles });
       posesState = res.poses;
       renderPoseCalibrator();
       toast(`Saved [${servoAngles.join(", ")}] to ${pose}`);
@@ -1807,14 +1551,8 @@ if (savedPhoneUrl && $("cameraUrl")) {
 }
 syncCameraInputVisibility();
 
-const savedCalibVis = localStorage.getItem("mexeringhoy_show_calibration");
-if (savedCalibVis === "0") {
-  setCalibrationPanelVisible(false);
-}
-
 renderAngles();
 renderPlan();
-visionInitialize();
 loadPoses();
 refreshStatus();
 

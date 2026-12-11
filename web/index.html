@@ -11,6 +11,7 @@
   <link rel="manifest" href="/manifest.json">
   <link rel="apple-touch-icon" href="/icon-192.png">
   <title>MEXERINGHOY | Hand Controller</title>
+  <script>try{if(localStorage.getItem('mexeringhoy_theme')==='light')document.documentElement.classList.add('light-theme')}catch(e){}</script>
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/responsive.css">
   <link rel="stylesheet" href="/simple.css">
@@ -97,7 +98,24 @@
         transform 0.32s cubic-bezier(0.22, 1, 0.36, 1),
         visibility 0s linear 0s;
     }
+    /* Former inline styles, moved here so light.css can restyle them */
+    .cam-url-input { flex: 1 1 0; min-width: 90px; width: 0; padding: 6px 8px; border-radius: 6px; border: 1px solid #2b3545; background: #10151d; color: #fff; font-size: 12px; }
+    .pc-box { margin-top: 10px; padding: 10px; border-radius: 10px; background: #10151d; border: 1px solid #263142; display: grid; gap: 8px; }
+    .pc-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .pc-head .eyebrow { margin: 0; }
+    .pc-profiles { display: flex; gap: 4px; }
+    .pc-row { display: flex; gap: 6px; flex-wrap: wrap; }
+    .pc-select { flex: 1; min-width: 140px; padding: 6px 8px; border-radius: 6px; border: 1px solid #2b3545; background: #161d28; color: #fff; font-size: 12px; }
+    .pc-save { background: #1f6feb; color: #fff; }
+    .pc-readout { color: #8b9bb4; font-size: 11px; }
+    .semi-vision-banner { margin-top: 8px; }
+    .auto-calibrate-btn { background: #2b3a4a; margin-bottom: 8px; }
+    #rightBay { overflow-y: auto !important; }
+    .radar-wrap { width: 100%; max-width: 300px; margin-top: 12px; padding: 10px; border-radius: 10px; background: #0b1318; border: 1px solid #1f333d; text-align: center; }
+    .radar-canvas { display: block; width: 100%; height: 155px; margin: 0 auto; }
+    .radar-readout { font-size: 11px; color: #8fb3c4; margin-top: 6px; letter-spacing: 0.03em; }
   </style>
+  <link rel="stylesheet" href="/light.css">
 </head>
 <body>
   <header class="topbar">
@@ -115,7 +133,6 @@
       <select id="portSelect" aria-label="Arduino port"><option value="/dev/ttyUSB0">/dev/ttyUSB0</option></select>
       <button class="mini-button" id="refreshPorts" title="Refresh ports">↻</button>
       <button class="connect-button" id="connectButton">CONNECT</button>
-      <button class="mini-button" id="toggleCalibrationBtn" title="Show or hide calibration tools">HIDE CALIBRATION</button>
       <button class="mini-button shutdown-button" id="shutdownButton" title="Safely shut down Raspberry Pi">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M12 2v10"></path>
@@ -147,6 +164,11 @@
         <strong>AUTONOMOUS DRIVE</strong>
         <p>The robot will control its own movement in Automatic mode.</p>
         <small>STOP remains available at all times.</small>
+
+        <div class="radar-wrap">
+          <canvas id="ultrasonicRadar" width="280" height="155" class="radar-canvas"></canvas>
+          <div id="ultrasonicRadarReadout" class="radar-readout">ULTRASONIC MAP: WAITING FOR SWEEP</div>
+        </div>
       </div>
 
       <div class="joystick-wrap" id="joystickWrap">
@@ -202,108 +224,25 @@
             id="cameraUrl"
             placeholder="http://192.168.43.1:8080/video"
             aria-label="Phone camera stream URL"
-            style="flex: 1 1 0; min-width: 90px; width: 0; padding: 6px 8px; border-radius: 6px; border: 1px solid #2b3545; background: #10151d; color: #fff; font-size: 12px;"
+            class="cam-url-input"
           >
           <button class="mini-button" id="rotateCameraBtn" title="Rotate camera 90°">ROTATE (0°)</button>
           <button class="mini-button" id="startCamera">START</button>
           <button class="mini-button" id="stopCamera" disabled>STOP</button>
         </div>
-      </div>
 
-      <!-- VISION CALIBRATION PANEL -->
-      <div class="vision-calibration-card" id="visionCalibrationCard">
-        <div class="vision-calibration-heading">
-          <div>
-            <span class="eyebrow">VISION TOOLS</span>
-            <strong>DETECTION CALIBRATION</strong>
-          </div>
-          <span class="calibration-state" id="visionState">STANDBY</span>
-        </div>
-
-        <div class="calibration-preview">
-          <img id="calibrationFeed" alt="Ball detection calibration preview">
-          <div id="calibrationPlaceholder">START CAMERA TO BEGIN</div>
-        </div>
-
-        <div class="calibration-toolbar">
+        <div class="camera-actions" id="visionModeBar">
           <label>
             VIEW
-            <select id="visionView">
-              <option value="annotated">DETECTIONS</option>
-              <option value="orange">ORANGE MASK</option>
-              <option value="white">WHITE MASK</option>
-              <option value="masks">COMBINED MASKS</option>
+            <select id="camMode">
+              <option value="phone">PHONE (on robot)</option>
+              <option value="birdseye">BIRD'S EYE</option>
             </select>
           </label>
-          <button class="mini-button" id="visionEnable">CALIBRATE</button>
+          <label><input type="checkbox" id="optArena"> ARENA LINES</label>
+          <label><input type="checkbox" id="optLine" checked> GREEN LINE</label>
+          <span id="lineReadout" class="mini-readout">line: --</span>
         </div>
-
-        <div class="vision-counts">
-          <span>ORANGE <b id="orangeCount">0</b></span>
-          <span>WHITE <b id="whiteCount">0</b></span>
-          <span>TOTAL <b id="totalCount">0</b></span>
-        </div>
-
-        <div class="vision-color-tabs">
-          <button type="button" class="vision-tab active" data-color="orange">ORANGE</button>
-          <button type="button" class="vision-tab" data-color="white">WHITE</button>
-        </div>
-
-        <div class="vision-sliders">
-          <label>
-            HUE MIN <output id="hMinValue">4</output>
-            <input type="range" id="hMin" min="0" max="179" value="4">
-          </label>
-          <label>
-            HUE MAX <output id="hMaxValue">24</output>
-            <input type="range" id="hMax" min="0" max="179" value="24">
-          </label>
-          <label>
-            SATURATION MIN <output id="sMinValue">125</output>
-            <input type="range" id="sMin" min="0" max="255" value="125">
-          </label>
-          <label>
-            SATURATION MAX <output id="sMaxValue">255</output>
-            <input type="range" id="sMax" min="0" max="255" value="255">
-          </label>
-          <label>
-            VALUE MIN <output id="vMinValue">75</output>
-            <input type="range" id="vMin" min="0" max="255" value="75">
-          </label>
-          <label>
-            VALUE MAX <output id="vMaxValue">255</output>
-            <input type="range" id="vMax" min="0" max="255" value="255">
-          </label>
-        </div>
-
-        <div class="vision-common-controls">
-          <label>
-            MIN AREA <output id="minAreaValue">220</output>
-            <input type="range" id="minArea" min="20" max="3000" step="10" value="220">
-          </label>
-          <label>
-            SHAPE FILTER <output id="circularityValue">0.58</output>
-            <input type="range" id="minCircularity" min="0.10" max="0.95" step="0.05" value="0.58">
-          </label>
-          <label>
-            TOP ROI CUTOFF <output id="roiTopValue">20%</output>
-            <input type="range" id="roiTop" min="0" max="70" step="5" value="20">
-          </label>
-          <label>
-            BLUR <output id="blurValue">5</output>
-            <input type="range" id="blur" min="1" max="15" step="2" value="5">
-          </label>
-        </div>
-
-        <div class="calibration-actions">
-          <button class="mini-button" id="saveVision">SAVE</button>
-          <button class="mini-button" id="loadVision">LOAD</button>
-          <button class="mini-button" id="resetVision">RESET</button>
-        </div>
-
-        <p class="calibration-help">
-          Tune using the actual balls and background. Final settings must be tested under the arena lighting.
-        </p>
       </div>
 
       <div class="mode-card">
@@ -426,17 +365,17 @@
             <button data-step="30">30°</button>
           </div>
         </div>
-        <div class="pose-calibrator" style="margin-top: 10px; padding: 10px; border-radius: 10px; background: #10151d; border: 1px solid #263142; display: grid; gap: 8px;">
-          <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
-            <span class="eyebrow" style="margin: 0;">PICKUP HEIGHT</span>
-            <div style="display: flex; gap: 4px;">
-              <button type="button" class="mini-button pose-profile-btn" data-profile="ground">GROUND</button>
-              <button type="button" class="mini-button pose-profile-btn" data-profile="rack">RACK</button>
+        <div class="pose-calibrator pc-box">
+          <div class="pc-head">
+            <span class="eyebrow" title="Which range's poses you edit here. The robot picks the range itself from the ultrasonic reading.">EDIT POSES FOR</span>
+            <div class="pc-profiles">
+              <button type="button" class="mini-button pose-profile-btn" data-profile="close">CLOSE RANGE</button>
+              <button type="button" class="mini-button pose-profile-btn" data-profile="long">LONG RANGE</button>
             </div>
           </div>
 
-          <div style="display: flex; gap: 6px; flex-wrap: wrap;">
-            <select id="poseSelect" aria-label="Select pose to calibrate" style="flex: 1; min-width: 140px; padding: 6px 8px; border-radius: 6px; border: 1px solid #2b3545; background: #161d28; color: #fff; font-size: 12px;">
+          <div class="pc-row">
+            <select id="poseSelect" class="pc-select" aria-label="Select pose to calibrate">
               <option value="home">HOME (Rest)</option>
               <option value="hover">HOVER (Above Ball - Profile)</option>
               <option value="grasp_open">GRASP OPEN (At Ball - Profile)</option>
@@ -446,9 +385,9 @@
               <option value="place_drop">PLACE DROP (Release Ball)</option>
             </select>
             <button type="button" class="mini-button" id="testPoseBtn">GO TO POSE</button>
-            <button type="button" class="mini-button" id="savePoseBtn" style="background: #1f6feb; color: #fff;">SAVE POSE</button>
+            <button type="button" class="mini-button pc-save" id="savePoseBtn">SAVE POSE</button>
           </div>
-          <small id="poseSavedReadout" style="color: #8b9bb4; font-size: 11px;">Saved: [90, 45, 0, 90]</small>
+          <small id="poseSavedReadout" class="pc-readout">Saved: [90, 45, 0, 90]</small>
         </div>
       </div>
 
@@ -461,12 +400,18 @@
           </p>
         </div>
 
+        <div class="pickup-range-picker">
+          <span class="eyebrow">PICKUP RANGE</span>
+          <div><b class="pickup-range-now" data-range="">--</b></div>
+          <small class="pickup-range-note">Set by the ultrasonic reading: close or long window.</small>
+        </div>
+
         <div class="semi-distance-banner" id="semiDistanceBanner" data-state="offline">
           <span>ULTRASONIC GATE (3.7 CM)</span>
           <strong><span id="semiDistanceCm">--.- cm</span> · <span id="semiDistanceLabel">OFFLINE</span></strong>
         </div>
 
-        <div class="semi-distance-banner" id="semiVisionBanner" data-state="offline" style="margin-top: 8px;">
+        <div class="semi-distance-banner semi-vision-banner" id="semiVisionBanner" data-state="offline">
           <span>VISION TARGET CHECK</span>
           <strong id="semiVisionLabel">WAITING FOR CAMERA</strong>
         </div>
@@ -520,6 +465,12 @@
           </p>
         </div>
 
+        <div class="pickup-range-picker">
+          <span class="eyebrow">PICKUP RANGE</span>
+          <div><b class="pickup-range-now" data-range="">--</b></div>
+          <small class="pickup-range-note">Set by the ultrasonic reading: close or long window.</small>
+        </div>
+
         <div class="auto-progress">
           <div>
             <span>CURRENT PROCESS</span>
@@ -569,9 +520,9 @@
         <div class="workflow-status" id="autoStatus">
           Calibrate the grip point once, then start. Status and pauses are shown here.
         </div>
-        <button class="workflow-start" id="autoCalibrate" type="button"
-                title="Open the gripper, put an orange ball between the jaws, keep robot and ball in camera view, then tap."
-                style="background:#2b3a4a;margin-bottom:8px">
+
+        <button class="workflow-start auto-calibrate-btn" id="autoCalibrate" type="button"
+                title="Put an orange ball in front of the gripper at the close-range pickup distance (ultrasonic READY, ~4 cm), keep robot and ball in camera view, then tap. Auto mode drives to this point. (With the ball in the long-range window it calibrates long range instead.)">
           CALIBRATE GRIP POINT
         </button>
         <button class="workflow-start" id="autoStart">
@@ -593,5 +544,8 @@
   <script src="/layout.js"></script>
   <script src="/simple.js"></script>
   <script src="/ucal.js"></script>
+  <script src="/recorder.js"></script>
+  <script src="/linemode.js"></script>
+  <script src="/theme.js"></script>
 </body>
 </html>

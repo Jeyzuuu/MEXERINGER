@@ -385,6 +385,7 @@
 
   function draw() {
     if (armView !== '3d' && !isReadOnly()) return;
+    const LT = document.documentElement.classList.contains('light-theme');
     ctx.clearRect(0, 0, VW, VH);
     const P = pose();
     const CP = camToWorld([0, 0, cam.D], true);
@@ -415,12 +416,12 @@
     });
     [-90, 0, 90].map(a => [a, (90 + BASE_SIGN * a) + '°']).forEach(([a, t]) => {
       const q = proj(floorPt(a, RING + 15));
-      ctx.fillStyle = '#a0a0aa';
+      ctx.fillStyle = LT ? '#55555f' : '#a0a0aa';
       ctx.fillText(t, q.x, q.y);
     });
 
     const B = floorPt(BASE_SIGN * (renderState[1] - 90), RING);
-    ctx.strokeStyle = 'rgba(255,255,255,.85)';
+    ctx.strokeStyle = LT ? 'rgba(20,20,20,.8)' : 'rgba(255,255,255,.85)';
     ctx.lineWidth = 2;
     line3([0, 0, 0], B);
 
@@ -613,7 +614,7 @@
     let tx = 8;
     parts.forEach(([k, v]) => {
       ctx.font = '800 7px ui-sans-serif, system-ui, sans-serif';
-      ctx.fillStyle = '#8e8e98';
+      ctx.fillStyle = LT ? '#55555f' : '#8e8e98';
       ctx.fillText(k, tx, 9);
       tx += ctx.measureText(k).width + 3;
       ctx.font = '900 9px ui-sans-serif, system-ui, sans-serif';
@@ -621,7 +622,7 @@
       ctx.fillText(v, tx, 9);
       tx += ctx.measureText(v).width + 9;
     });
-    ctx.fillStyle = '#70707c';
+    ctx.fillStyle = LT ? '#66666f' : '#70707c';
     ctx.textAlign = 'center';
     ctx.font = '700 7px ui-sans-serif, system-ui, sans-serif';
     ctx.fillText(
@@ -917,6 +918,9 @@
       .observe(el, { childList: true, characterData: true, subtree: true });
     pull(n);
   });
+
+  // Repaint the canvas when the light/dark theme is switched (theme.js)
+  window.addEventListener('themechange', () => requestDraw());
 
   syncGrip();
   syncSliders();

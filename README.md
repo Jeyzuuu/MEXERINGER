@@ -63,6 +63,21 @@ This is the pin allocation discussed for the project, not a verification of your
 
 ## Mode and automation status
 
-Manual drive and four-axis jog controls send live serial commands. The Manual / Semi / Auto selector changes the available controls: Manual shows the four arm jog controls; Semi hides manual arm jog controls but leaves manual driving available; Auto hides both manual drive and arm controls. The two preset sorting arrangements plus Custom plan enforce exactly two orange and two white balls. The sorting plan is stored by the local app. **Vision-based detection, autonomous navigation, pick-and-place sequencing, and automatic sorting are not implemented by this package yet.** Selecting Semi or Auto changes the interface and stops any active manual drive command; it does not start autonomous movement.
+Manual drive and four-axis jog controls send live serial commands. The Manual / Semi / Auto selector changes the available controls: Manual shows the four arm jog controls; Semi hides manual arm jog controls but leaves manual driving available; Auto hides both manual drive and arm controls. The two preset sorting arrangements plus Custom plan enforce exactly two orange and two white balls. The sorting plan is stored by the local app. Selecting Semi or Auto changes the interface and stops any active manual drive command. Semi runs the arm pick/place macros on request. Auto (started with its Start button) runs the full sort: camera ArUco/zone/ball detection, driving to the pickup zone, ultrasonic-assisted ball lock-on, grasp with up to 3 retries, carrying to the matching drop-off slot, placing, and a final camera check that the drop-off zone holds the planned balls (reported as verified or NOT verified).
+
+### Pickup range: close / long
+
+There are two ways of gripping the ball. The robot picks one from the ultrasonic reading; there is no switch:
+
+- **CLOSE RANGE** (formerly "ground"): ball in the close window, default **4.0 ± 0.4 cm**.
+- **LONG RANGE** (formerly "rack"): ball in the long window, the distance the Arduino had before (6.3 ± 0.2 cm).
+- Anywhere else: not ready, no grab.
+
+Each range has its own hover / grasp-open arm poses (edit them with the **EDIT POSES FOR** buttons in the arm calibrator), its own READY window and its own camera grip point.
+
+- **Semi:** drive in until the ball is in either window and press Pick Up. The robot brakes by itself at the close window; for long range, stop at the long distance yourself. Between the windows, Pick Up is refused.
+- **Auto:** drives in for a close-range grab. If it can't get any closer and the ball is in the long window, it grabs from there with the long-range poses.
+
+Set both windows in the ultrasonic calibration window (tap the cm reading). Keep them apart. The Arduino stores only one window, so the app always gives it the nearer one (on connect and when you save). **CALIBRATE GRIP POINT** saves the grip point for the range the ball is in. Do it at least once with the ball at the close distance; until then the close-range grip point is estimated from the long-range one. Windows and grip points are stored in `pickup_ranges.json`.
 
 The camera preview is live only; color recognition and object tracking are not yet connected.

@@ -1,7 +1,7 @@
 /* simple.css — layout for the SIMPLE VIEW toggle (see simple.js) */
 
 /* Top bar in simple view: keep only the toggle, full screen (and STOP) */
-body.simple-ui .connection-strip > :not(#simpleToggle):not(#fsButton):not(#simpleModes) {
+body.simple-ui .connection-strip > :not(#simpleToggle):not(#fsButton):not(#simpleModes):not(#themeToggle) {
   display: none !important;
 }
 

@@ -93,8 +93,11 @@ def _classify(bg, outside):
             return "dropoff"        # clearly greener (teal) than its surroundings
         if ab >= ao + 6 and ab >= 134:
             return "start"          # clearly more purple
-        if abs(ab - 128) <= 7 and ((bb - bo) >= 3 or (Lb <= Lo - 8 and bb >= bo)):
-            return "pickup"         # neutral grey: warmer and/or darker than the blue floor
+        # Pickup: neutral grey or brown, clearly WARMER than what is around it.
+        # "Just darker" isn't enough: text printed on the dark board (team
+        # names etc.) sits on board colour, which is no warmer than the board.
+        if abs(ab - 128) <= 7 and (bb - bo) >= 6:
+            return "pickup"
         return "unknown"
     if ab <= 119:
         return "dropoff"
@@ -244,8 +247,10 @@ def _grow_square(lab_full, bl, robot_full):
             or tpts[:, 0].max() > fw - gap or tpts[:, 1].max() > fh - gap):
         return None
 
-    # Work inside a crop around the label (zone search window + ring margin)
-    half = max(rw, rh) * 1.25 + size
+    # Work inside a crop around the label (zone search window + ring margin).
+    # Big enough for the whole square (the label is >= 0.3 of its side), so a
+    # zone colour that reaches the window edge is floor, not a zone.
+    half = max(rw, rh) * 1.8 + size
     margin = int(size) + 4
     X1, Y1 = int(max(0, cx - half - margin)), int(max(0, cy - half - margin))
     X2, Y2 = int(min(fw, cx + half + margin)), int(min(fh, cy + half + margin))
@@ -315,6 +320,14 @@ def _grow_square(lab_full, bl, robot_full):
     if votes[ci] < 0.3 * np.count_nonzero(region):
         return None
     comp = (lbl == ci).astype(np.uint8) * 255
+    # A zone is a square of its own colour, closed on every side. If that
+    # colour runs on to the search window's edge (where the window isn't the
+    # picture's edge), the text is printed on the floor/board itself - e.g.
+    # the team names - not on a zone.
+    open_side = ((X1 > 0 and comp[:, 0].any()) or (Y1 > 0 and comp[0, :].any())
+                 or (X2 < fw and comp[:, -1].any()) or (Y2 < fh and comp[-1, :].any()))
+    if open_side:
+        return None
     cnts, _ = cv2.findContours(comp, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     hull = cv2.convexHull(max(cnts, key=cv2.contourArea))
     rect = cv2.minAreaRect(hull)
@@ -373,17 +386,37 @@ def _grow_square(lab_full, bl, robot_full):
     }
 
 
+# Which resolution found the labels last time (camera distance rarely changes)
+_prefer_full_res = False
+
+
 def find_text_zones(lab, robot_mask=None, kinds=("pickup", "dropoff", "start")):
     """
     Return labelled zone squares found in a LAB frame:
     [{"kind", "quad" (tl,tr,br,bl float32), "rect", "letters", "text_mask", ...}]
     Only zones whose kind is in `kinds` are returned (others are ignored).
+
+    Half resolution is ~4x faster and enough when the camera is close. With
+    the camera far away the letters are only a few pixels tall and run
+    together at half size, so full resolution is tried too; the one that
+    worked is tried first next time.
     """
+    global _prefer_full_res
     full_h, full_w = lab.shape[:2]
-    # Letters on this mat are big: half resolution is plenty and ~4x faster
-    scale = 1.0
-    if max(full_h, full_w) > 400:
-        scale = 0.5
+    if max(full_h, full_w) <= 400:
+        return _find_at_scale(lab, robot_mask, kinds, 1.0)
+    order = (1.0, 0.5) if _prefer_full_res else (0.5, 1.0)
+    for scale in order:
+        zones = _find_at_scale(lab, robot_mask, kinds, scale)
+        if zones:
+            _prefer_full_res = scale == 1.0
+            return zones
+    return []
+
+
+def _find_at_scale(lab, robot_mask, kinds, scale):
+    full_h, full_w = lab.shape[:2]
+    if scale != 1.0:
         lab = cv2.resize(lab, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
         if robot_mask is not None:
             robot_mask = cv2.resize(robot_mask, (lab.shape[1], lab.shape[0]), interpolation=cv2.INTER_NEAREST)

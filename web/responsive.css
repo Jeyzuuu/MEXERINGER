@@ -19,14 +19,13 @@ button:focus-visible, select:focus-visible, input:focus-visible {
   .eyebrow { font-size: 10px; }
   .connection-label { font-size: 12px; }
   .camera-heading strong { font-size: 12px; }
-  .live-state, .calibration-state { font-size: 9px; }
+  .live-state { font-size: 9px; }
   .mini-button, .connect-button, .home-button { font-size: 11px; }
   .mode-heading, .sort-heading span:last-child { font-size: 10px; }
-  .mode-note, .calibration-help { font-size: 10px; }
+  .mode-note { font-size: 10px; }
   .workflow-step strong { font-size: 10px; }
   .workflow-step small { font-size: 9px; }
   .workflow-head p, .workflow-status { font-size: 11px; }
-  .vision-sliders label, .vision-common-controls label { font-size: 9px; }
   .drive-readout, .drive-footer { font-size: 10px; }
   .joystick-ring { cursor: grab; }
   .kbd-hint {
@@ -49,21 +48,14 @@ button:focus-visible, select:focus-visible, input:focus-visible {
   .mini-button, .connect-button, .home-button { min-height: 40px; font-size: 11px; padding: 8px 12px; }
   .connection-strip select { height: 40px; max-width: none; flex: 1 1 90px; font-size: 13px; }
   .camera-actions select { height: 40px; width: 58px; font-size: 13px; }
-  .calibration-toolbar select { height: 38px; max-width: none; font-size: 12px; }
   .mode-option { height: 44px; font-size: 11px; }
   .sort-slot { height: 46px; font-size: 13px; }
   .preset { padding: 11px 4px; font-size: 10px; }
-  .vision-tab { height: 38px; font-size: 10px; }
   .eyebrow { font-size: 10px; }
   .mode-heading, .sort-heading span:last-child { font-size: 10px; }
-  .mode-note, .calibration-help { font-size: 11px; min-height: 0; }
-  .camera-heading strong, .vision-calibration-heading strong { font-size: 12px; }
-  .live-state, .calibration-state { font-size: 10px; }
-  .vision-sliders label, .vision-common-controls label { font-size: 10px; }
-  .vision-sliders input, .vision-common-controls input { height: 26px; }
-  .vision-counts span { font-size: 10px; }
-  .vision-counts b { font-size: 16px; }
-  .calibration-actions .mini-button { font-size: 10px; }
+  .mode-note { font-size: 11px; min-height: 0; }
+  .camera-heading strong { font-size: 12px; }
+  .live-state { font-size: 10px; }
   .workflow-head p { font-size: 11px; }
   .workflow-step { padding: 8px; }
   .workflow-step strong { font-size: 11px; }
@@ -84,8 +76,6 @@ button:focus-visible, select:focus-visible, input:focus-visible {
   .center-bay > * { flex: none; }
   .camera-card { height: auto; }
   .camera-frame { flex: none; aspect-ratio: 4 / 3; min-height: 0; }
-  .vision-calibration-card { overflow: visible; }
-  .calibration-preview { height: auto; aspect-ratio: 4 / 3; }
 
   .tabbar {
     display: grid;
@@ -163,7 +153,6 @@ button:focus-visible, select:focus-visible, input:focus-visible {
     font-size: 10px;
     white-space: nowrap;
   }
-  .connection-strip #toggleCalibrationBtn,
   .connection-strip #shutdownButton {
     flex: 1 1 auto;
     text-align: center;
@@ -187,7 +176,7 @@ button:focus-visible, select:focus-visible, input:focus-visible {
   body[data-tab="camera"] .drive-bay,  body[data-tab="camera"] .arm-bay { display: none; }
   body[data-tab="mode"]   .drive-bay,  body[data-tab="mode"]   .arm-bay { display: none; }
   body[data-tab="camera"] .mode-card { display: none; }
-  body[data-tab="mode"]   .camera-card, body[data-tab="mode"] .vision-calibration-card { display: none; }
+  body[data-tab="mode"]   .camera-card { display: none; }
 
   .control-bay { padding: 12px; }
   .joystick-ring {
@@ -274,7 +263,6 @@ button:focus-visible, select:focus-visible, input:focus-visible {
     min-width: 0;
     white-space: nowrap;
   }
-  .connection-strip #toggleCalibrationBtn,
   .connection-strip #shutdownButton {
     flex: 1 1 auto;
   }
@@ -315,8 +303,7 @@ button:focus-visible, select:focus-visible, input:focus-visible {
   body[data-tab="camera"] .arm-bay,
   body[data-tab="camera"] .mode-card { display: none !important; }
   body[data-tab="mode"]   .arm-bay,
-  body[data-tab="mode"]   .camera-card,
-  body[data-tab="mode"]   .vision-calibration-card { display: none !important; }
+body[data-tab="mode"]   .camera-card { display: none !important; }
 
   /* Symmetrical 2-Row Drive Readout: LEFT & RIGHT on Row 1, Pills on Row 2 */
   #driveReadout {
